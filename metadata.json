@@ -25,23 +25,23 @@
     "api_call_count": 17
   },
   "redaction": {
-    "replacements": 46,
+    "replacements": 54,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "custom": 2,
-      "entropy": 44,
+      "custom": 6,
+      "entropy": 48,
       "key_context": 0,
-      "pii": 2,
+      "pii": 6,
       "provider_token": 0,
       "shell_stdin": 0
     },
     "custom_rules_active": 5,
     "pii": {
-      "EMAIL": 2,
+      "EMAIL": 6,
       "IP": 0,
       "PHONE": 0
     }
