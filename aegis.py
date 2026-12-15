@@ -1,6 +1,5 @@
 import asyncio
 import pathlib
-import re
 import sys
 
 from dotenv import load_dotenv
@@ -9,7 +8,20 @@ load_dotenv()
 
 import cognee
 
-DATASET = "aegis_flat"
+DATASETS = {
+    "incidents": "incidents",
+    "tickets": "tickets",
+    "review_rules": "review_rules",
+}
+ALL_DATASETS = list(DATASETS.values())
+ONTOLOGY_PATH = pathlib.Path("ontology/aegis.owl")
+
+# File-to-dataset mapping (by filename). Unknown .md files default to review_rules.
+FILE_DATASET_MAP = {
+    "incident_note.md": "incidents",
+    "support_ticket.md": "tickets",
+    "review_rules.md": "review_rules",
+}
 
 
 def _err(message: str, code: int = 1) -> None:
@@ -17,43 +29,123 @@ def _err(message: str, code: int = 1) -> None:
     sys.exit(code)
 
 
+def _build_ontology_config() -> dict | None:
+    """Build cognee ontology config; return None (with warning) on failure."""
+    if not ONTOLOGY_PATH.is_file():
+        print(f"Warning: ontology not found at {ONTOLOGY_PATH}; continuing without ontology.")
+        return None
+    try:
+        from cognee.modules.ontology.rdf_xml.RDFLibOntologyResolver import (
+            RDFLibOntologyResolver,
+        )
+
+        resolver = RDFLibOntologyResolver(ontology_file=str(ONTOLOGY_PATH))
+        return {"ontology_config": {"ontology_resolver": resolver, "ontology_mode": "annotate"}}
+    except Exception as exc:
+        print(f"Warning: ontology loading failed ({exc}); continuing without ontology.")
+        return None
+
+
+def _dataset_for_file(path: pathlib.Path) -> str:
+    return FILE_DATASET_MAP.get(path.name, "review_rules")
+
+
+def _get_attr(obj: object, name: str, default=None):
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
 def _result_text(result: object) -> str:
     """Extract readable text from a cognee recall result."""
     if isinstance(result, str):
         return result.strip()
     if isinstance(result, dict):
-        for key in ("text", "content", "chunk", "result", "value"):
+        for key in ("text", "content", "answer", "chunk", "result", "value"):
             value = result.get(key)
             if isinstance(value, str) and value.strip():
                 return value.strip()
-        return str(result).strip()
-    for attr in ("text", "content", "chunk", "result", "value"):
+        # graph/structured entries may carry nested payload
+        raw = result.get("raw")
+        if isinstance(raw, dict):
+            for key in ("text", "content", "description"):
+                value = raw.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        return ""
+    for attr in ("text", "content", "answer", "chunk", "result", "value"):
         value = getattr(result, attr, None)
         if isinstance(value, str) and value.strip():
             return value.strip()
-    return str(result).strip()
+    raw = getattr(result, "raw", None)
+    if isinstance(raw, dict):
+        for key in ("text", "content", "description"):
+            value = raw.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    # Avoid dumping whole objects; only stringify as last resort for simple cases
+    return ""
 
 
-def _source_names(text: str) -> list[str]:
-    """Return source file names referenced in recalled text."""
-    names = re.findall(r"Source:\s*([^\n]+)", text)
+def _collect_sources(results: list[object]) -> list[str]:
+    """Build provenance list from dataset_name and evidence document_name."""
+    sources: list[str] = []
     seen: set[str] = set()
-    ordered: list[str] = []
-    for name in names:
-        name = name.strip()
-        if name and name not in seen:
-            seen.add(name)
-            ordered.append(name)
-    return ordered
+
+    def add(label: str) -> None:
+        label = " ".join(str(label).split())
+        if label and label not in seen:
+            seen.add(label)
+            sources.append(label)
+
+    for result in results:
+        dataset_name = _get_attr(result, "dataset_name", None)
+        metadata = _get_attr(result, "metadata", None) or {}
+        if not isinstance(metadata, dict):
+            # pydantic model or other mapping-like
+            try:
+                metadata = dict(metadata)
+            except Exception:
+                metadata = {}
+
+        evidence = metadata.get("evidence")
+        doc_names: list[str] = []
+        if isinstance(evidence, list):
+            for item in evidence:
+                if isinstance(item, dict):
+                    doc = item.get("document_name") or item.get("name") or item.get("source")
+                    if isinstance(doc, str) and doc.strip():
+                        doc_names.append(doc.strip())
+                elif isinstance(item, str) and item.strip():
+                    doc_names.append(item.strip())
+        elif isinstance(evidence, dict):
+            doc = evidence.get("document_name") or evidence.get("name") or evidence.get("source")
+            if isinstance(doc, str) and doc.strip():
+                doc_names.append(doc.strip())
+
+        if doc_names:
+            for doc in doc_names:
+                if dataset_name:
+                    add(f"{dataset_name} :: {doc}")
+                else:
+                    add(doc)
+        elif isinstance(dataset_name, str) and dataset_name.strip():
+            # At least attribute the dataset even if no document evidence is present
+            add(f"{dataset_name.strip()} :: (no document evidence)")
+
+    return sources
 
 
-def _verdict_from_memory(answer_text: str) -> str:
-    """Decide verdict from recalled memory content, not diff rules."""
+def _verdict_from_text(answer_text: str) -> str:
+    """Decide verdict from recalled memory content."""
     if not answer_text.strip():
         return "OK"
     lowered = answer_text.lower()
-    # Block when recalled memory links the change to a past incident/risk.
-    risk_markers = [
+    block_markers = [
+        "block",
+        "must not",
+        "violat",
+        "inc-2041",
         "inc-",
         "sev-",
         "incident",
@@ -63,9 +155,14 @@ def _verdict_from_memory(answer_text: str) -> str:
         "root cause",
         "outage",
         "charged twice",
+        "sup-877",
         "sup-",
+        "idempotency",
+        "circuit breaker",
+        "cap",
     ]
-    if any(marker in lowered for marker in risk_markers):
+    # If memory explicitly contains blocking guidance or incident linkage, block.
+    if any(marker in lowered for marker in block_markers):
         return "BLOCK"
     return "OK"
 
@@ -77,20 +174,30 @@ async def load() -> None:
     md_files = sorted(data_dir.glob("*.md"))
     if not md_files:
         _err("no Markdown files found in data/")
-    try:
-        for path in md_files:
+
+    ontology_config = _build_ontology_config()
+    loaded = 0
+    for path in md_files:
+        dataset = _dataset_for_file(path)
+        try:
             text = path.read_text(encoding="utf-8")
-            if not text.strip():
-                print(f"Skipped {path.name} (empty)")
-                continue
-            await cognee.remember(
-                f"Source: {path.name}\n\n{text}",
-                dataset_name=DATASET,
-            )
-            print(f"Loaded {path.name}")
-    except Exception as exc:
-        _err(f"failed to load memory: {exc}")
-    print(f"Done. Loaded {len(md_files)} Markdown file(s) into {DATASET}.")
+        except Exception as exc:
+            _err(f"could not read {path}: {exc}")
+        if not text.strip():
+            print(f"Skipped {path.name} (empty)")
+            continue
+        payload = f"Source: {path.name}\nDataset: {dataset}\n\n{text}"
+        try:
+            kwargs = dict(dataset_name=dataset)
+            if ontology_config:
+                kwargs["config"] = ontology_config
+            await cognee.remember(payload, **kwargs)
+            print(f"Loaded {path.name} -> {dataset}")
+            loaded += 1
+        except Exception as exc:
+            _err(f"failed to load {path.name} into {dataset}: {exc}")
+
+    print(f"Done. Loaded {loaded} file(s) into datasets: {', '.join(ALL_DATASETS)}.")
 
 
 async def review(diff_path_str: str) -> None:
@@ -112,7 +219,6 @@ async def review(diff_path_str: str) -> None:
             pr_description = stripped[3:].strip()
             break
     if not pr_description:
-        # Fall back to first non-empty line as description.
         for line in lines:
             if line.strip():
                 pr_description = line.strip()
@@ -122,15 +228,22 @@ async def review(diff_path_str: str) -> None:
         line for line in lines
         if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
     ]
-    changed_excerpt = "\n".join(changed_lines[:40])
+    changed_excerpt = "\n".join(changed_lines[:60])
     question = (
-        "Which past incidents, tickets, or rules relate to these retry and backoff changes? "
+        "Review this PR diff against past incidents, support tickets, and review rules. "
+        "Identify related incidents/tickets/rules, say whether the change is risky, and cite what applies. "
         f"PR description: {pr_description}\n"
         f"Changed lines:\n{changed_excerpt}"
     )
+    session_id = f"review-{diff_path.stem}"
 
     try:
-        results = await cognee.recall(question)
+        results = await cognee.recall(
+            question,
+            datasets=ALL_DATASETS,
+            include_references=True,
+            session_id=session_id,
+        )
     except Exception as exc:
         _err(f"recall failed: {exc}")
 
@@ -138,27 +251,81 @@ async def review(diff_path_str: str) -> None:
         results = []
     if not isinstance(results, (list, tuple)):
         results = [results]
+    results = list(results)
 
-    texts = [t for t in (_result_text(r) for r in results) if t and t.lower() != "none"]
-    if not texts:
+    # Prefer answer-like text; fall back to any text from graph items.
+    answer_parts: list[str] = []
+    for result in results:
+        text = _result_text(result)
+        if not text:
+            continue
+        # skip obvious empty/system markers
+        if text.lower() in {"none", "no relevant memory found."}:
+            continue
+        answer_parts.append(text)
+
+    # Deduplicate while preserving order
+    seen_text: set[str] = set()
+    deduped: list[str] = []
+    for t in answer_parts:
+        key = t.strip()
+        if key not in seen_text:
+            seen_text.add(key)
+            deduped.append(key)
+    answer_parts = deduped
+
+    sources = _collect_sources(results)
+
+    if not answer_parts:
         print("VERDICT: OK")
         print("No relevant memory found.")
-        print("Sources: (none)")
+        print("Sources:")
+        if sources:
+            for s in sources:
+                print(f"- {s}")
+        else:
+            print("- (none)")
         return
 
-    answer_text = "\n\n".join(texts)
-    verdict = _verdict_from_memory(answer_text)
-    sources = _source_names(answer_text)
-
+    answer_text = "\n\n".join(answer_parts)
+    verdict = _verdict_from_text(answer_text)
     print(f"VERDICT: {verdict}")
-    print("Recalled memory:")
     print(answer_text)
     print("Sources:")
     if sources:
-        for name in sources:
-            print(f"- {name}")
+        for s in sources:
+            print(f"- {s}")
     else:
         print("- (not identified in recall output)")
+
+
+async def teach(correction: str) -> None:
+    correction = correction.strip()
+    if not correction:
+        _err("correction is empty")
+    ontology_config = _build_ontology_config()
+    try:
+        kwargs = dict(dataset_name="review_rules")
+        if ontology_config:
+            kwargs["config"] = ontology_config
+        await cognee.remember(
+            f"Source: reviewer_feedback\nDataset: review_rules\n\nReviewer correction/rule:\n{correction}",
+            **kwargs,
+        )
+        print("Stored correction in review_rules.")
+    except Exception as exc:
+        _err(f"failed to store correction: {exc}")
+
+    try:
+        result = await cognee.improve(dataset="review_rules")
+        # improve may return an object/dict; print a concise confirmation
+        status = _get_attr(result, "status", None)
+        if status:
+            print(f"Improved review_rules (status: {status}).")
+        else:
+            print("Improved review_rules.")
+    except Exception as exc:
+        _err(f"failed to improve review_rules: {exc}")
 
 
 async def ask(question: str) -> None:
@@ -166,22 +333,34 @@ async def ask(question: str) -> None:
     if not question:
         _err("question is empty")
     try:
-        results = await cognee.recall(question)
+        results = await cognee.recall(question, datasets=ALL_DATASETS, include_references=True)
     except Exception as exc:
         _err(f"recall failed: {exc}")
-    if not results:
-        print("No relevant memory found.")
-        return
+    if results is None:
+        results = []
     if not isinstance(results, (list, tuple)):
         results = [results]
-    printed = False
+    texts = []
     for result in results:
         text = _result_text(result)
         if text:
-            print(text)
-            printed = True
-    if not printed:
+            texts.append(text)
+    # dedupe
+    seen: set[str] = set()
+    out: list[str] = []
+    for t in texts:
+        if t not in seen:
+            seen.add(t)
+            out.append(t)
+    if not out:
         print("No relevant memory found.")
+        return
+    print("\n\n".join(out))
+    sources = _collect_sources(list(results))
+    if sources:
+        print("Sources:")
+        for s in sources:
+            print(f"- {s}")
 
 
 def main() -> None:
@@ -192,12 +371,16 @@ def main() -> None:
         if len(sys.argv) < 3:
             _err("usage: python aegis.py review <diff-file>")
         asyncio.run(review(sys.argv[2]))
+    elif command == "teach":
+        if len(sys.argv) < 3:
+            _err('usage: python aegis.py teach "<correction>"')
+        asyncio.run(teach(" ".join(sys.argv[2:])))
     elif command == "ask":
         if len(sys.argv) < 3:
             _err('usage: python aegis.py ask "<question>"')
         asyncio.run(ask(" ".join(sys.argv[2:])))
     else:
-        print("Usage: python aegis.py load | review <diff-file> | ask \"<question>\"")
+        print('Usage: python aegis.py load | review <diff-file> | teach "<correction>" | ask "<question>"')
         sys.exit(1)
 
 
