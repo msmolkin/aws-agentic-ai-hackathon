@@ -7,7 +7,8 @@ from aegis import (
     _dataset_for_file,
     _source_name_from_text,
     _verdict_from_text,
-    _verdict_from_answers,
+    _verdict_from_dataset_answers,
+    _combine_review_verdicts,
     _source_label,
 )
 
@@ -77,19 +78,69 @@ def test_verdict_from_text_missing_verdict_is_review():
     assert _verdict_from_text("") == "REVIEW"
 
 
-def test_verdict_from_answers_disagreement_block_wins():
-    answers = [
-        "VERDICT: OK\nNo issues from review rules.",
-        "VERDICT: BLOCK\nINC-2041 applies; retry cap violated.",
-    ]
-    assert _verdict_from_answers(answers) == "BLOCK"
+def test_verdict_from_dataset_answers_block_wins_within_dataset():
+    answers = ["VERDICT: OK\nfine", "VERDICT: BLOCK\nbad"]
+    assert _verdict_from_dataset_answers(answers) == "BLOCK"
 
 
-def test_verdict_from_answers_all_ok():
-    answers = ["VERDICT: OK\nNo issues.", "VERDICT: OK\nAll clear."]
-    assert _verdict_from_answers(answers) == "OK"
+def test_verdict_from_dataset_answers_none_when_missing():
+    assert _verdict_from_dataset_answers(["no verdict line"]) is None
+    assert _verdict_from_dataset_answers([]) is None
 
 
-def test_verdict_from_answers_missing_verdicts_is_review():
-    assert _verdict_from_answers(["Looks risky but no verdict line."]) == "REVIEW"
-    assert _verdict_from_answers([]) == "REVIEW"
+def test_combine_review_verdicts_rules_block_decides():
+    # review_rules has explicit BLOCK; incidents/tickets noise must not override.
+    dataset_answers = {
+        "incidents": ["VERDICT: OK\nno related incident"],
+        "tickets": ["VERDICT: OK\nno related ticket"],
+        "review_rules": ["VERDICT: BLOCK\nviolates INC-2041 retry cap"],
+    }
+    assert _combine_review_verdicts(dataset_answers) == "BLOCK"
+
+
+def test_combine_review_verdicts_rules_ok_decides_over_hallucinated_block():
+    # The reported bug: a single hallucinated BLOCK from incidents/tickets must not
+    # flip a README-typo review when review_rules says OK.
+    dataset_answers = {
+        "incidents": ["VERDICT: BLOCK\nhallucinated payment issue"],
+        "tickets": ["VERDICT: OK\nno related ticket"],
+        "review_rules": ["VERDICT: OK\nNo applicable rule violated."],
+    }
+    assert _combine_review_verdicts(dataset_answers) == "OK"
+
+
+def test_combine_review_verdicts_fallback_two_blocks_needed():
+    # No explicit rules verdict: one BLOCK is not enough.
+    dataset_answers = {
+        "incidents": ["VERDICT: BLOCK\nmaybe related"],
+        "tickets": ["VERDICT: OK\nnope"],
+        "review_rules": ["No verdict line here."],
+    }
+    assert _combine_review_verdicts(dataset_answers) == "REVIEW"
+
+
+def test_combine_review_verdicts_fallback_two_blocks_block():
+    dataset_answers = {
+        "incidents": ["VERDICT: BLOCK\nrelated"],
+        "tickets": ["VERDICT: BLOCK\nrelated"],
+        "review_rules": ["No verdict line here."],
+    }
+    assert _combine_review_verdicts(dataset_answers) == "BLOCK"
+
+
+def test_combine_review_verdicts_fallback_two_ok():
+    dataset_answers = {
+        "incidents": ["VERDICT: OK\nno"],
+        "tickets": ["VERDICT: OK\nno"],
+        "review_rules": ["No verdict line here."],
+    }
+    assert _combine_review_verdicts(dataset_answers) == "OK"
+
+
+def test_combine_review_verdicts_missing_everything_is_review():
+    dataset_answers = {
+        "incidents": ["no verdict"],
+        "tickets": [],
+        "review_rules": ["still no verdict"],
+    }
+    assert _combine_review_verdicts(dataset_answers) == "REVIEW"

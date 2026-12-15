@@ -3,6 +3,7 @@ import os
 import pathlib
 import re
 import sys
+import uuid
 
 from dotenv import load_dotenv
 
@@ -223,14 +224,42 @@ def _verdict_from_text(answer_text: str) -> str:
     return verdict if verdict is not None else "REVIEW"
 
 
-def _verdict_from_answers(answer_texts: list[str]) -> str:
-    """Combine verdicts from multiple answers. BLOCK wins; no explicit verdict => REVIEW."""
+def _verdict_from_dataset_answers(answer_texts: list[str]) -> str | None:
+    """Return explicit verdict from one dataset's answers, or None if absent.
+
+    Within a single dataset, BLOCK wins if both BLOCK and OK appear.
+    """
     found = [v for v in (_parse_verdict(t) for t in answer_texts) if v is not None]
     if not found:
-        return "REVIEW"
+        return None
     if "BLOCK" in found:
         return "BLOCK"
     return "OK"
+
+
+def _combine_review_verdicts(dataset_answers: dict[str, list[str]]) -> str:
+    """Combine per-dataset verdicts for a review.
+
+    The review_rules dataset is the policy: when it has an explicit VERDICT line,
+    it decides the outcome (incidents/tickets are supporting evidence only). If
+    review_rules has no explicit verdict, fall back to: BLOCK only if at least two
+    datasets say BLOCK, OK if at least two say OK, otherwise REVIEW.
+    """
+    rules_verdict = _verdict_from_dataset_answers(dataset_answers.get("review_rules", []))
+    if rules_verdict is not None:
+        return rules_verdict
+    all_verdicts = [
+        v
+        for v in (_verdict_from_dataset_answers(texts) for texts in dataset_answers.values())
+        if v is not None
+    ]
+    block_count = sum(1 for v in all_verdicts if v == "BLOCK")
+    ok_count = sum(1 for v in all_verdicts if v == "OK")
+    if block_count >= 2:
+        return "BLOCK"
+    if ok_count >= 2:
+        return "OK"
+    return "REVIEW"
 
 
 async def load() -> None:
@@ -309,69 +338,75 @@ async def review(diff_path_str: str) -> None:
         "If the recalled memory does not show an applicable risk, return VERDICT: OK. "
         "After the verdict line, briefly explain the reasons and cite the incident, ticket, or rule IDs you relied on."
     )
-    session_id = f"review-{diff_path.stem}"
+    # Fresh session id per run so a re-run never replays cached answers from earlier runs.
+    session_id = f"review-{diff_path.stem}-{uuid.uuid4().hex[:8]}"
+    print(f"Session: {session_id}")
 
-    try:
-        results = await _get_cognee().recall(
-            question,
-            datasets=REVIEW_DATASETS,
-            include_references=True,
-            session_id=session_id,
-            system_prompt=system_prompt,
-        )
-    except Exception as exc:
-        _err(f"recall failed: {exc}")
+    dataset_answers: dict[str, list[str]] = {}
+    dataset_sources: dict[str, list[str]] = {}
 
-    if results is None:
-        results = []
-    if not isinstance(results, (list, tuple)):
-        results = [results]
-    results = list(results)
+    for dataset in REVIEW_DATASETS:
+        try:
+            results = await _get_cognee().recall(
+                question,
+                datasets=[dataset],
+                include_references=True,
+                session_id=session_id,
+                system_prompt=system_prompt,
+            )
+        except Exception as exc:
+            _err(f"recall failed for dataset {dataset}: {exc}")
 
-    # Prefer answer-like text; fall back to any text from graph items.
-    answer_parts: list[str] = []
-    for result in results:
-        text = _result_text(result)
-        if not text:
-            continue
-        # skip obvious empty/system markers
-        if text.lower() in {"none", "no relevant memory found."}:
-            continue
-        answer_parts.append(text)
+        if results is None:
+            results = []
+        if not isinstance(results, (list, tuple)):
+            results = [results]
+        results = list(results)
 
-    # Deduplicate while preserving order
-    seen_text: set[str] = set()
-    deduped: list[str] = []
-    for t in answer_parts:
-        key = t.strip()
-        if key not in seen_text:
-            seen_text.add(key)
-            deduped.append(key)
-    answer_parts = deduped
+        answer_parts: list[str] = []
+        for result in results:
+            text = _result_text(result)
+            if not text:
+                continue
+            if text.lower() in {"none", "no relevant memory found."}:
+                continue
+            answer_parts.append(text)
 
-    sources = _collect_sources(results)
+        seen_text: set[str] = set()
+        deduped: list[str] = []
+        for t in answer_parts:
+            key = t.strip()
+            if key not in seen_text:
+                seen_text.add(key)
+                deduped.append(key)
 
-    if not answer_parts:
-        print("VERDICT: REVIEW")
-        print("No relevant memory found.")
+        dataset_answers[dataset] = deduped
+        dataset_sources[dataset] = _collect_sources(results)
+
+    verdict = _combine_review_verdicts(dataset_answers)
+    print(f"VERDICT: {verdict}")
+
+    any_answer = False
+    for dataset in REVIEW_DATASETS:
+        answers = dataset_answers.get(dataset, [])
+        print()
+        print(f"## {dataset}")
+        if answers:
+            any_answer = True
+            print("\n\n".join(answers))
+        else:
+            print("No relevant memory found.")
+        sources = dataset_sources.get(dataset, [])
         print("Sources:")
         if sources:
             for s in sources:
                 print(f"- {s}")
         else:
             print("- (none)")
-        return
 
-    answer_text = "\n\n".join(answer_parts)
-    verdict = _verdict_from_answers(answer_parts)
-    print(f"VERDICT: {verdict}")
-    print(answer_text)
-    print("Sources:")
-    if sources:
-        for s in sources:
-            print(f"- {s}")
-    else:
-        print("- (not identified in recall output)")
+    if not any_answer:
+        # Verdict already printed (REVIEW by combination rule when nothing explicit).
+        return
 
 
 async def teach(correction: str) -> None:

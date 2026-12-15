@@ -14,7 +14,8 @@ A stateless reviewer sees only the diff. It would likely approve the sample PR (
 - **Ontology grounding:** `ontology/aegis.owl` (Incident, Ticket, Rule, Service, File, PR, Checkpoint) loaded in annotate mode.
 - **Provenance:** recall uses `include_references=True`; sources render as `dataset :: file name`.
 - **Learning:** `teach "<correction>"` stores reviewer feedback in `review_rules`, then runs `improve()` so future reviews reflect it.
-- **Sessions:** `review` uses a stable session id (`review-<diff-stem>`) for consistent recall context.
+- **Sessions:** `review` uses a fresh session id per run (`review-<diff-stem>-<short-uuid>`) to avoid replaying cached answers, and prints the session id so a follow-up `ask` can reuse it.
+- **Verdict combination:** the `review_rules` dataset decides when it gives an explicit `VERDICT:` line (policy). Incidents/tickets are supporting evidence. If `review_rules` has no explicit verdict, BLOCK needs at least two datasets, OK needs at least two, otherwise REVIEW.
 - **Restart persistence:** Cognee data/system/cache live in repo-local `.cognee_*` dirs (absolute paths in `.env`) so memory survives process restarts.
 
 ## Quick start (uv, local & keyless)
