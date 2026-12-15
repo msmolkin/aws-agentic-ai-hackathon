@@ -1,0 +1,16 @@
+The flat baseline in `aegis.py` works (it BLOCKs the risky retry PR) but, as `docs/flat_baseline_run.md` records, it cannot say which source each claim came from, because everything sits in one undifferentiated dataset. A reviewer verdict without provenance is not trustworthy. Refactor to source-isolated, ontology-grounded memory so every verdict cites its sources.
+
+1. Add `data/review_rules.md` (sample data): a short team rule set created after INC-2041 and SUP-877, for example: retries in payment paths are capped at 3, must use exponential backoff (200 ms base) plus a circuit breaker, and every payment request must carry an idempotency key; changes that violate these must be blocked and linked to INC-2041.
+2. Add a small OWL ontology `ontology/aegis.owl` (RDF/XML) with classes such as Service, Incident, SupportTicket, Customer, ReviewRule, CodeChange and object properties such as causedBy, linkedIncident, governedBy, affectsService. Keep it under 80 lines.
+3. Refactor `aegis.py`:
+   - `load` writes each source into its own dataset: `incidents` (incident notes), `tickets` (support tickets), `review_rules` (rules). Pass the ontology to `cognee.remember` via its `config` argument using `RDFLibOntologyResolver` with `ontology_mode` "annotate" (see cognee 1.6.13: `from cognee.modules.ontology.rdf_xml.RDFLibOntologyResolver import RDFLibOntologyResolver` and `{"ontology_config": {"ontology_resolver": ..., "ontology_mode": "annotate"}}`). If ontology loading raises, print a one-line warning and continue without it.
+   - `review <diff>` recalls across the three datasets (`datasets=[...]`) with `include_references=True`, and prints `VERDICT: BLOCK|OK`, the answer, and a `Sources:` list built from each result's `dataset_name` and any evidence `document_name` in `metadata["evidence"]`. Use a `session_id` per review (for example `review-<diff file stem>`) so follow-up questions in the same session have context.
+   - New `teach "<correction>"`: remember the correction into `review_rules` and then run `cognee.improve` on that dataset, so reviewer feedback changes future verdicts.
+   - Keep `ask`. Keep clear one-line errors and non-zero exit codes.
+4. Write `docs/decision_pivot.md`: what we tried (flat single dataset), what we learned (no attributable sources), what changed (isolated datasets + ontology + provenance), and the before/after output.
+5. Run `uv run python aegis.py load` (it is slow with the local model; wait), then in a separate process `uv run python aegis.py review data/pr_1042_payment_retry.diff`, and paste that output into `docs/decision_pivot.md`.
+6. Commit with a message that explains the decision. End the commit message with exactly this trailer line and no other trailers:
+   Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+   Do not push.
+
+Rules: read and edit only files inside this repository. Do not open `.env` or anything outside the repository, and do not print environment variables.
