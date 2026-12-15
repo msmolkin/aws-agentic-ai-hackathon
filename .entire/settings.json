@@ -1,0 +1,13 @@
+{
+  "checkpoints": {
+    "primary": {
+      "type": "git-refs"
+    }
+  },
+  "disable_session_intent": true,
+  "enabled": true,
+  "telemetry": false,
+  "redaction": {
+    "drop_images": true
+  }
+}

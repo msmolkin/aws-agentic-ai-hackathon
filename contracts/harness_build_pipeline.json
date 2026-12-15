@@ -1,0 +1,274 @@
+{
+  "schema_version": "1.0.0",
+  "pipeline_id": "agentic-hackathon-2-aegisgraph",
+  "description": "Declarative, hot-swappable design and build DAG for an external multi-agent app harness. Upstream planner/architect agents may mutate `design_knobs` or replace/reorder any step with `modifiable: true` while preserving `immutable_invariants`.",
+  "event_constraints": {
+    "deadline_local_iso": "2026-12-15T16:30:00-08:00",
+    "mandatory_stack": [
+      "cognee",
+      "entire"
+    ],
+    "security_benchmark_tool": "https://github.com/javiergarza-snyk/app-security-score",
+    "target_security_score": 10
+  },
+  "immutable_invariants": [
+    {
+      "id": "INV_1_MIN_TWO_SOURCES",
+      "rule": "Must ingest >= 2 distinct small sample data sources into Cognee (never real customer/proprietary secrets)."
+    },
+    {
+      "id": "INV_2_RUNTIME_RECALL",
+      "rule": "Agent must invoke Cognee dynamically at runtime (MCP server or SDK/API); precomputed/hardcoded answers are disqualified."
+    },
+    {
+      "id": "INV_3_COLD_RESTART_PERSISTENCE",
+      "rule": "Memory must survive full process termination and fresh session_id restart from persistent storage."
+    },
+    {
+      "id": "INV_4_ENTIRE_TRACKING_AND_PROMPT_ISOLATION",
+      "rule": "Run `entire enable` in the public submission repo before first tracked commit, NEVER run proprietary fleet meta-prompts directly inside Entire-tracked sessions, and audit `entire checkpoint explain <id> --full` before every `git push`."
+    },
+    {
+      "id": "INV_5_SNYK_10_COMPATIBILITY",
+      "rule": "Use Python `uv.lock` + exported `requirements.txt` (NEVER Poetry, which is missing from app-security-score Dockerfile), commit `package-lock.json` if Node is used, bind default `127.0.0.1`, avoid `shell=True` and raw `innerHTML`, and scan only clean git exports."
+    }
+  ],
+  "harness_mutation_protocol": {
+    "how_to_override_design": "Your orchestrator agent should read `design_knobs`, apply domain/UI/model overrides, write the resolved config to `contracts/resolved_design.json`, and execute `steps` in topological `depends_on` order.",
+    "step_replacement_contract": "Any step with `modifiable: true` may be split into sub-tasks, reassigned to specialized fleet agents via `agent_capability_tags`, or swapped for an alternate stack provided its `outputs` artifacts are written and `acceptance_check.command` exits 0.",
+    "fleet_prompt_firewall": "External fleet orchestrators must run OUTSIDE the Entire-tracked git working tree and communicate with Entire-tracked coding agents strictly through sanitized task spec files under `contracts/`."
+  },
+  "design_knobs": {
+    "modifiable": true,
+    "selected_track": {
+      "value": "Track 4: AI Code Review and Governance",
+      "allowed_alternatives": [
+        "Track 1: Codebase Brain",
+        "Track 3: Multi-Agent Teams With Shared Memory",
+        "Track 5: Company Brain",
+        "Track 6: Developer Onboarding Copilot",
+        "Track 7: Open Innovation"
+      ]
+    },
+    "product_identity": {
+      "name": "AegisGraph",
+      "tagline": "Provenance-aware codebase, incident, and architectural memory firewall",
+      "primary_user": "Staff/On-Call Engineer & AI PR Reviewer"
+    },
+    "llm_and_embedding_backend": {
+      "provider": "openai",
+      "env_keys_required": [
+        "LLM_PROVIDER",
+        "LLM_API_KEY"
+      ],
+      "supported_swaps": [
+        "litellm_proxy",
+        "novita_openai_compatible",
+        "aws_bedrock",
+        "anthropic"
+      ]
+    },
+    "cognee_architecture": {
+      "access_mode": "mcp_with_sdk_fallback",
+      "mcp_image": "cognee/cognee-mcp:main",
+      "mcp_port": 8000,
+      "datasets": [
+        "ops_incidents_and_tickets",
+        "engineering_policies",
+        "entire_checkpoints"
+      ],
+      "enable_ontology_grounding": true,
+      "enable_write_time_provenance_guard": true,
+      "enable_improve_and_forget_loop": true
+    },
+    "agent_topology": {
+      "pattern": "three_agent_shared_graph",
+      "agents": [
+        {
+          "id": "provenance_ingestor",
+          "role": "Validates source metadata, enforces tenant/dataset isolation, and writes ontology-grounded nodes to Cognee"
+        },
+        {
+          "id": "intent_drift_auditor",
+          "role": "Recalls cross-dataset causal paths at runtime to compare Entire prompt intent vs diff, past incidents, and policies"
+        },
+        {
+          "id": "remediation_actor",
+          "role": "Executes concrete downstream action (GitHub Issue/PR review or local patch artifact) and applies user feedback via cognee.improve/forget"
+        }
+      ]
+    },
+    "ui_surface": {
+      "stack": "fastapi_plus_zero_build_esm_graph_ui",
+      "graph_renderer": "cytoscape_or_svg_force_graph",
+      "must_show_views": [
+        "before_vs_after_memory_toggle",
+        "live_knowledge_graph_subgraph_with_provenance_badges",
+        "teach_memory_improve_feedback_bar",
+        "cold_restart_verification_banner"
+      ]
+    },
+    "action_target": {
+      "primary": "github_pr_comment_or_issue",
+      "offline_fallback": "signed_markdown_remediation_ticket_and_git_patch"
+    }
+  },
+  "steps": [
+    {
+      "id": "D1_resolve_domain_and_ontology",
+      "phase": "design",
+      "modifiable": true,
+      "title": "Resolve Product Track, Sample Datasets, and Domain Ontology Schema",
+      "agent_capability_tags": ["architect", "knowledge-graph", "domain-modeling"],
+      "depends_on": [],
+      "estimated_minutes": 15,
+      "inputs": ["design_knobs.selected_track", "design_knobs.cognee_architecture"],
+      "outputs": [
+        "contracts/resolved_design.json",
+        "contracts/ontology.schema.json",
+        "data/incident_042_retry_storm.md",
+        "data/ticket_8819_webhook_timeout.json",
+        "data/security_and_arch_rules.md"
+      ],
+      "instructions": "Finalize domain entities and edge types in `contracts/ontology.schema.json` and author 3 small, realistic synthetic sample sources in `data/` with interlocking causal details that a stateless LLM cannot guess.",
+      "acceptance_check": {
+        "command": "python3 -c \"import json, pathlib; assert pathlib.Path('contracts/ontology.schema.json').exists(); assert len(list(pathlib.Path('data').glob('*'))) >= 2\""
+      }
+    },
+    {
+      "id": "D2_define_agent_and_api_contracts",
+      "phase": "design",
+      "modifiable": true,
+      "title": "Specify Multi-Agent Shared-Memory Protocol & REST/MCP Schemas",
+      "agent_capability_tags": ["architect", "api-design", "multi-agent"],
+      "depends_on": ["D1_resolve_domain_and_ontology"],
+      "estimated_minutes": 15,
+      "inputs": ["contracts/resolved_design.json", "contracts/ontology.schema.json"],
+      "outputs": ["contracts/api_contract.json", "contracts/agent_io_schemas.json"],
+      "instructions": "Define strict request/response schemas for `/api/ingest`, `/api/recall-audit`, `/api/action`, `/api/feedback` (`improve`/`forget`), and `/api/graph-subgraph` so backend and UI agents can build in parallel without coupling.",
+      "acceptance_check": {
+        "command": "python3 -m json.tool contracts/api_contract.json > /dev/null && python3 -m json.tool contracts/agent_io_schemas.json > /dev/null"
+      }
+    },
+    {
+      "id": "D3_design_visible_memory_ui_spec",
+      "phase": "design",
+      "modifiable": true,
+      "title": "Design Split-Screen Visible-Memory & Demo Control Surface",
+      "agent_capability_tags": ["ui-designer", "frontend-architect", "storytelling"],
+      "depends_on": ["D2_define_agent_and_api_contracts"],
+      "estimated_minutes": 15,
+      "inputs": ["contracts/api_contract.json", "design_knobs.ui_surface"],
+      "outputs": ["contracts/ui_layout_spec.json"],
+      "instructions": "Specify component hierarchy for the Stateless-vs-Cognee comparison toggle, interactive node/edge provenance inspector, 1-click action trigger, and live `improve` correction drawer.",
+      "acceptance_check": {
+        "command": "python3 -m json.tool contracts/ui_layout_spec.json > /dev/null"
+      }
+    },
+    {
+      "id": "B1_bootstrap_repo_entire_and_uv",
+      "phase": "build_foundation",
+      "modifiable": false,
+      "title": "Initialize Public Submission Repo, Entire Session Tracking, and Snyk-Safe Lockfiles",
+      "agent_capability_tags": ["devops", "git-hygiene", "security"],
+      "depends_on": ["D1_resolve_domain_and_ontology"],
+      "estimated_minutes": 15,
+      "inputs": ["contracts/resolved_design.json"],
+      "outputs": ["pyproject.toml", "uv.lock", "requirements.txt", ".gitignore"],
+      "instructions": "Verify `entire status` is active before the first coding-agent edit. Initialize Python project with `uv` (never Poetry), export pinned `requirements.txt`, enforce strict `.gitignore` (`.env`, `.secrets`, `reports/`, `.venv/`, `contracts/fleet_internal*`), and push Checkpoint #1.",
+      "acceptance_check": {
+        "command": "test -f pyproject.toml && test -f requirements.txt && grep -q '^\\.env' .gitignore"
+      }
+    },
+    {
+      "id": "B2_cognee_memory_and_pivot_checkpoint",
+      "phase": "build_core",
+      "modifiable": true,
+      "title": "Build Cognee Memory Engine & Capture Architectural Pivot Checkpoint",
+      "agent_capability_tags": ["backend", "cognee", "knowledge-graph"],
+      "depends_on": ["B1_bootstrap_repo_entire_and_uv", "D2_define_agent_and_api_contracts"],
+      "estimated_minutes": 45,
+      "inputs": ["contracts/ontology.schema.json", "data/*"],
+      "outputs": ["app/memory/cognee_engine.py", "app/memory/ontology.py", "app/cli.py"],
+      "instructions": "Step A: Commit baseline flat ingestion to generate Checkpoint A. Step B: Refactor to ontology-grounded multi-dataset isolation (`ops_incidents_and_tickets`, `engineering_policies`, `entire_checkpoints`) with `session_id` support, write-time provenance tags, and `remember`/`recall`/`improve`/`forget` methods; commit to generate Decision Pivot Checkpoint B. Verify cold-restart `load` -> exit -> `ask`.",
+      "acceptance_check": {
+        "command": "python3 -m py_compile app/memory/cognee_engine.py app/memory/ontology.py app/cli.py"
+      }
+    },
+    {
+      "id": "B3_mcp_and_multi_agent_orchestrator",
+      "phase": "build_core",
+      "modifiable": true,
+      "title": "Wire Cognee MCP Client & 3-Agent Shared-Memory Workflow",
+      "agent_capability_tags": ["multi-agent", "mcp", "backend"],
+      "depends_on": ["B2_cognee_memory_and_pivot_checkpoint"],
+      "estimated_minutes": 45,
+      "inputs": ["contracts/agent_io_schemas.json", "app/memory/cognee_engine.py"],
+      "outputs": ["app/agents/ingestor.py", "app/agents/auditor.py", "app/agents/actor.py", "app/mcp_client.py"],
+      "instructions": "Connect agents to the Cognee MCP server (`TRANSPORT_MODE=http` on localhost:8000) with automatic SDK fallback if Docker MCP is unavailable on stage. Ensure tenant/dataset isolation across agent reads/writes.",
+      "acceptance_check": {
+        "command": "python3 -m py_compile app/agents/ingestor.py app/agents/auditor.py app/agents/actor.py app/mcp_client.py"
+      }
+    },
+    {
+      "id": "B4_fastapi_action_and_feedback_server",
+      "phase": "build_api",
+      "modifiable": true,
+      "title": "Implement Hardened FastAPI Endpoints, Real Action Connector & Trail Fix",
+      "agent_capability_tags": ["backend", "api", "security"],
+      "depends_on": ["B3_mcp_and_multi_agent_orchestrator"],
+      "estimated_minutes": 35,
+      "inputs": ["contracts/api_contract.json"],
+      "outputs": ["app/main.py", "app/actions/ticket_writer.py", "tests/test_api_and_memory.py"],
+      "instructions": "Implement all REST endpoints binding to `127.0.0.1` by default, strict Pydantic input validation, allowlisted path resolution (zero CWE-23/CWE-78), real GitHub Issue/PR comment action + local deterministic ledger fallback. Open an Entire Trail (`entire trail create`) and act on >= 1 review-agent finding.",
+      "acceptance_check": {
+        "command": "pytest -q tests/test_api_and_memory.py"
+      }
+    },
+    {
+      "id": "B5_visible_graph_frontend",
+      "phase": "build_ui",
+      "modifiable": true,
+      "title": "Build Split-Screen Visible Knowledge Graph & Feedback UI",
+      "agent_capability_tags": ["frontend", "data-viz", "ux"],
+      "depends_on": ["D3_design_visible_memory_ui_spec", "D2_define_agent_and_api_contracts"],
+      "estimated_minutes": 50,
+      "inputs": ["contracts/ui_layout_spec.json", "contracts/api_contract.json"],
+      "outputs": ["app/static/index.html", "app/static/app.js", "app/static/styles.css"],
+      "instructions": "Build interactive split-screen UI using safe DOM APIs (`textContent` / SVG nodes, zero `innerHTML` sinks so Snyk Code SAST flags 0 XSS issues). Render live recalled graph nodes/edges, provenance citations, Before/After memory comparison, action execution card, and live `improve`/`forget` memory editor.",
+      "acceptance_check": {
+        "command": "python3 -c \"import pathlib; js=pathlib.Path('app/static/app.js').read_text(); assert 'innerHTML' not in js, 'Avoid innerHTML for 10/10 Snyk SAST'\""
+      }
+    },
+    {
+      "id": "S1_ingest_own_entire_checkpoint",
+      "phase": "stretch_goal",
+      "modifiable": true,
+      "title": "Ingest Real Entire Decision Checkpoint Into Cognee (Self-Aware Stretch Goal)",
+      "agent_capability_tags": ["entire", "cognee", "demo-ops"],
+      "depends_on": ["B4_fastapi_action_and_feedback_server", "B5_visible_graph_frontend"],
+      "estimated_minutes": 20,
+      "inputs": ["app/cli.py"],
+      "outputs": ["scripts/export_sanitized_checkpoint.py"],
+      "instructions": "Export `entire checkpoint explain <PIVOT_ID>` via `scripts/export_sanitized_checkpoint.py` (stripping any sensitive tokens/paths, keeping Checkpoint ID on line 1), save to `data/checkpoint_<PIVOT_ID>.md`, reload Cognee, kill process, and verify the app accurately explains its own architectural pivot in a fresh session.",
+      "acceptance_check": {
+        "command": "python3 -m py_compile scripts/export_sanitized_checkpoint.py"
+      }
+    },
+    {
+      "id": "V1_security_bench_and_prompt_leak_gate",
+      "phase": "verification",
+      "modifiable": false,
+      "title": "Run Prompt-Exfiltration Audit & Verify 10.0/10 on app-security-score",
+      "agent_capability_tags": ["security-auditor", "qa"],
+      "depends_on": ["S1_ingest_own_entire_checkpoint"],
+      "estimated_minutes": 30,
+      "inputs": ["pyproject.toml", "requirements.txt", "app/*"],
+      "outputs": ["contracts/receipts/security_gate.json"],
+      "instructions": "1. Audit every Entire checkpoint (`entire checkpoint explain <id> --full`) to confirm zero proprietary fleet prompts or secrets exist in `refs/entire/checkpoints/`. 2. Push clean branch to public GitHub repo. 3. Run `app-security-score` against the remote GitHub URL (never a dirty local directory) and resolve any SAST/SCA deductions until Score == 10/10 with `coverage.sca == true` and `coverage.sast == true`.",
+      "acceptance_check": {
+        "command": "python3 -c \"import pathlib; assert not pathlib.Path('.env').exists() or '.env' in pathlib.Path('.gitignore').read_text()\""
+      }
+    }
+  ]
+}
