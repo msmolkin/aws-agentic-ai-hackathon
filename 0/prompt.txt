@@ -1,0 +1,12 @@
+Build the first version of the memory-backed code reviewer ("AegisGraph") on top of the existing repo. Keep it small and working; this is the flat-memory baseline.
+
+1. Add sample data `data/pr_1042_payment_retry.diff`: a short unified diff (sample data, about 15 lines) against `checkout-api/payment_client.py` that raises `MAX_RETRIES` from 3 to 5 and removes the exponential backoff sleep between retries, with a one-line PR description at the top saying it "improves resilience against gateway errors".
+2. Create `aegis.py`, a CLI using cognee (load `.env` with python-dotenv before importing cognee, like `memory_app.py`):
+   - `load`: `cognee.remember` every Markdown file in `data/` into ONE dataset named `aegis_flat`, prefixing each with `Source: <file name>`.
+   - `review <diff-file>`: read the diff, ask cognee at runtime with `cognee.recall` a question that combines the PR description and the changed lines (for example which past incidents, tickets or rules relate to these retry and backoff changes), then print a verdict line `VERDICT: BLOCK` or `VERDICT: OK`, the recalled answer text, and the source file names it relied on. The verdict must come from the recalled memory (for example BLOCK when the recalled answer links the change to a past incident), never from hard-coded rules about the diff.
+   - `ask "<question>"`: print `cognee.recall` results.
+   - Handle missing files, empty memory and cognee errors with clear one-line messages and a non-zero exit code.
+3. Run `uv run python aegis.py load`, then in a separate process `uv run python aegis.py review data/pr_1042_payment_retry.diff`. Loading can take several minutes with the local model; wait for it. Paste the review output into `docs/flat_baseline_run.md` with a short note on what the flat single-dataset memory got right or wrong.
+4. Commit with a message that explains why. Do not add Co-authored-by trailers. Do not push.
+
+Rules: read and edit only files inside this repository. Do not open `.env` or anything outside the repository, and do not print environment variables.
