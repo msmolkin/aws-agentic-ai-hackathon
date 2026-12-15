@@ -1,0 +1,12 @@
+PR: Fix typo in README quick start section
+
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -20,7 +20,7 @@
+ ## Quick start (uv, local & keyless)
+-Requirements: Python 3.12+ and [uv](https://docs.astral.sh/uv/). Default LLM/embeddings: local [Ollama](https://ollama.com/) (see `.env.example`).
++Requirements: Python 3.12+ and [uv](https://docs.astral.sh/uv/). Default LLM/embeddings use local [Ollama](https://ollama.com/) (see `.env.example`).
+ 
+ ```bash
+ uv sync

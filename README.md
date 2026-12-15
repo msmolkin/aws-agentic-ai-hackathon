@@ -27,6 +27,20 @@ cp .env.example .env   # set absolute DATA_ROOT_DIRECTORY / SYSTEM_ROOT_DIRECTOR
 uv run python aegis.py load
 ```
 
+## Novita provider profile (sponsor LLM platform)
+To run AegisGraph on [Novita AI](https://novita.ai/) instead of local Ollama, use the Novita env profile (separate storage roots keep Novita memory isolated from local-model memory):
+
+```bash
+cp .env.novita.example .env.novita   # fill in LLM_API_KEY and EMBEDDING_API_KEY
+# set absolute DATA_ROOT_DIRECTORY / SYSTEM_ROOT_DIRECTORY / CACHE_ROOT_DIRECTORY in .env.novita
+
+COGNEE_ENV_FILE=.env.novita uv run python aegis.py load
+COGNEE_ENV_FILE=.env.novita uv run python aegis.py review data/pr_1042_payment_retry.diff
+COGNEE_ENV_FILE=.env.novita uv run python aegis.py ask --datasets checkpoints "Why did AegisGraph switch from one flat dataset to separate datasets, and which Entire checkpoint shows that decision?"
+```
+
+`demo.sh` also honors an optional `ENV_FILE` variable (exported as `COGNEE_ENV_FILE`): `ENV_FILE=.env.novita ./demo.sh`.
+
 ## Demo commands
 ```bash
 # 1) Memory-backed review (BLOCKs the risky retry PR, cites sources)

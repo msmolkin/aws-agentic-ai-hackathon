@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.novita.example
 .secrets/
 # python
 .venv/
@@ -11,6 +12,9 @@ __pycache__/
 .cognee_data/
 .cognee_system/
 .cognee_cache/
+.cognee_novita_data/
+.cognee_novita_system/
+.cognee_novita_cache/
 .data_storage/
 # security-score reports contain absolute paths
 reports/

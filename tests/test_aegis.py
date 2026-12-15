@@ -3,7 +3,13 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from aegis import _dataset_for_file, _source_name_from_text, _verdict_from_text, _source_label
+from aegis import (
+    _dataset_for_file,
+    _source_name_from_text,
+    _verdict_from_text,
+    _verdict_from_answers,
+    _source_label,
+)
 
 
 def test_dataset_mapping_known_files():
@@ -57,14 +63,33 @@ def test_source_label_from_realistic_evidence_dict():
     assert label == "checkpoints :: checkpoint_01M9XY9XNHXBRQNS2VX0BENTPQ.md"
 
 
-def test_verdict_from_text_blocks_on_incident_markers():
-    assert _verdict_from_text("This relates to INC-2041 and duplicate charge risk") == "BLOCK"
+def test_verdict_from_text_parses_explicit_ok():
+    # Honest case: answer mentions incidents in text but explicit verdict is OK.
+    assert _verdict_from_text("VERDICT: OK\nLooks good, no related incidents found.") == "OK"
 
 
-def test_verdict_from_text_blocks_on_rule_violation():
-    assert _verdict_from_text("This change violates retry cap and must be blocked") == "BLOCK"
+def test_verdict_from_text_parses_explicit_block():
+    assert _verdict_from_text("VERDICT: BLOCK\nRelated to INC-2041 duplicate charge risk.") == "BLOCK"
 
 
-def test_verdict_from_text_ok_when_empty_or_benign():
-    assert _verdict_from_text("") == "OK"
-    assert _verdict_from_text("Looks good, no related issues found.") == "OK"
+def test_verdict_from_text_missing_verdict_is_review():
+    assert _verdict_from_text("Looks good, no related issues found.") == "REVIEW"
+    assert _verdict_from_text("") == "REVIEW"
+
+
+def test_verdict_from_answers_disagreement_block_wins():
+    answers = [
+        "VERDICT: OK\nNo issues from review rules.",
+        "VERDICT: BLOCK\nINC-2041 applies; retry cap violated.",
+    ]
+    assert _verdict_from_answers(answers) == "BLOCK"
+
+
+def test_verdict_from_answers_all_ok():
+    answers = ["VERDICT: OK\nNo issues.", "VERDICT: OK\nAll clear."]
+    assert _verdict_from_answers(answers) == "OK"
+
+
+def test_verdict_from_answers_missing_verdicts_is_review():
+    assert _verdict_from_answers(["Looks risky but no verdict line."]) == "REVIEW"
+    assert _verdict_from_answers([]) == "REVIEW"

@@ -1,11 +1,12 @@
 import asyncio
+import os
 import pathlib
 import re
 import sys
 
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(os.environ.get("COGNEE_ENV_FILE") or ".env")
 
 _cognee = None
 
@@ -201,33 +202,33 @@ def _collect_sources(results: list[object]) -> list[str]:
     return sources
 
 
+def _parse_verdict(text: str) -> str | None:
+    """Return 'BLOCK' or 'OK' if an explicit VERDICT: line is present, else None."""
+    if not isinstance(text, str):
+        return None
+    for line in text.splitlines():
+        match = re.match(r"^VERDICT:\s*(.+?)\s*$", line.strip(), flags=re.IGNORECASE)
+        if match:
+            token = match.group(1).split()[0].upper() if match.group(1).split() else ""
+            if token == "BLOCK":
+                return "BLOCK"
+            if token == "OK":
+                return "OK"
+    return None
+
+
 def _verdict_from_text(answer_text: str) -> str:
-    """Decide verdict from recalled memory content."""
-    if not answer_text.strip():
-        return "OK"
-    lowered = answer_text.lower()
-    block_markers = [
-        "block",
-        "must not",
-        "violat",
-        "inc-2041",
-        "inc-",
-        "sev-",
-        "incident",
-        "timeout",
-        "duplicate charge",
-        "exhausted the connection pool",
-        "root cause",
-        "outage",
-        "charged twice",
-        "sup-877",
-        "sup-",
-        "idempotency",
-        "circuit breaker",
-        "cap",
-    ]
-    # If memory explicitly contains blocking guidance or incident linkage, block.
-    if any(marker in lowered for marker in block_markers):
+    """Parse verdict from a single answer text. Missing explicit verdict => REVIEW."""
+    verdict = _parse_verdict(answer_text)
+    return verdict if verdict is not None else "REVIEW"
+
+
+def _verdict_from_answers(answer_texts: list[str]) -> str:
+    """Combine verdicts from multiple answers. BLOCK wins; no explicit verdict => REVIEW."""
+    found = [v for v in (_parse_verdict(t) for t in answer_texts) if v is not None]
+    if not found:
+        return "REVIEW"
+    if "BLOCK" in found:
         return "BLOCK"
     return "OK"
 
@@ -300,6 +301,14 @@ async def review(diff_path_str: str) -> None:
         f"PR description: {pr_description}\n"
         f"Changed lines:\n{changed_excerpt}"
     )
+    system_prompt = (
+        "You are AegisGraph, a memory-backed code review judge. "
+        "Use ONLY the recalled memory provided to you. Do not guess or use outside knowledge. "
+        "Your first line MUST be exactly one of: `VERDICT: BLOCK` or `VERDICT: OK`. "
+        "If the recalled memory shows a related incident, ticket, or rule that the change violates or risks repeating, return VERDICT: BLOCK. "
+        "If the recalled memory does not show an applicable risk, return VERDICT: OK. "
+        "After the verdict line, briefly explain the reasons and cite the incident, ticket, or rule IDs you relied on."
+    )
     session_id = f"review-{diff_path.stem}"
 
     try:
@@ -308,6 +317,7 @@ async def review(diff_path_str: str) -> None:
             datasets=REVIEW_DATASETS,
             include_references=True,
             session_id=session_id,
+            system_prompt=system_prompt,
         )
     except Exception as exc:
         _err(f"recall failed: {exc}")
@@ -342,7 +352,7 @@ async def review(diff_path_str: str) -> None:
     sources = _collect_sources(results)
 
     if not answer_parts:
-        print("VERDICT: OK")
+        print("VERDICT: REVIEW")
         print("No relevant memory found.")
         print("Sources:")
         if sources:
@@ -353,7 +363,7 @@ async def review(diff_path_str: str) -> None:
         return
 
     answer_text = "\n\n".join(answer_parts)
-    verdict = _verdict_from_text(answer_text)
+    verdict = _verdict_from_answers(answer_parts)
     print(f"VERDICT: {verdict}")
     print(answer_text)
     print("Sources:")
