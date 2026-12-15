@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01M9XXA539B5EMEC0BPAE7VKNE",
+  "strategy": "manual-commit",
+  "branch": "main",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "README.md",
+    "memory_app.py",
+    "pyproject.toml",
+    "requirements.txt",
+    "scripts/verify_sources.py",
+    "uv.lock"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8543,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 94208,
+    "output_tokens": 3337,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 30,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "custom": 0,
+      "entropy": 28,
+      "key_context": 0,
+      "pii": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    },
+    "custom_rules_active": 5,
+    "pii": {
+      "EMAIL": 0,
+      "IP": 0,
+      "PHONE": 0
+    }
+  }
+}

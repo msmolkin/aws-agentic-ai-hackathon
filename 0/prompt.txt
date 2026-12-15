@@ -1,0 +1,10 @@
+You are working in the public repository for an "Agentic AI Hackathon 2.0" project (Cognee graph memory + Entire checkpoints). Make the first small, focused change and commit it.
+
+1. Turn the repo into a uv Python project: `pyproject.toml` (project name `aegisgraph`, requires-python ">=3.12"), dependencies `cognee==1.6.13` and `python-dotenv`. Use uv only (no Poetry). Run `uv lock`, commit `uv.lock`, and export a pinned `requirements.txt` with `uv export --no-hashes --format requirements-txt -o requirements.txt`.
+2. In `memory_app.py`, load environment settings with python-dotenv (`load_dotenv()`) before `import cognee`. Keep the rest of the script unchanged.
+3. Add `scripts/verify_sources.py`: for every file in `data/`, print the file name and its first Markdown heading (the title). No network calls and no cognee import.
+4. Rewrite `README.md` (keep the existing icon image line at the top): a short purpose statement (a memory-backed reviewer that remembers past incidents and tickets so risky AI-written changes are caught, Track 4: AI Code Review and Governance), setup (`uv sync`, `cp .env.example .env`, default is a local Ollama model so no API key is required), the restart success check (`uv run python memory_app.py load`, then in a new process `uv run python memory_app.py ask "What caused the incident and which ticket is related?"`), and a note that `data/` holds sample data only.
+5. Verify with `uv run python scripts/verify_sources.py` and `uv run python -m py_compile memory_app.py scripts/verify_sources.py`.
+6. Commit everything with a message that explains why. Do not push.
+
+Rules: read and edit only files inside this repository. Do not open `.env` or anything outside the repository, and do not print environment variables.
