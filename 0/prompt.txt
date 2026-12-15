@@ -1,0 +1,16 @@
+Two fixes before the judges see this. Keep every command working.
+
+1. Fix the review verdict so it is the model's judgment over recalled memory, not keyword matching. Right now `_verdict_from_text` returns BLOCK for almost any recalled text that mentions words like "incident" or "timeout", including "Looks good, no related incidents found." That is wrong for a code-review product.
+   - In `review`, pass a `system_prompt` to `cognee.recall` that tells the model to answer using only the recalled memory and to start its answer with exactly one line `VERDICT: BLOCK` or `VERDICT: OK`, followed by the reasons and the incident, ticket or rule IDs it relied on.
+   - Replace the keyword heuristic with a parser that reads that explicit `VERDICT:` line. If no answer contains one, print `VERDICT: REVIEW` (human review needed) instead of guessing. If datasets disagree, BLOCK wins.
+   - Restore the honest test: `"VERDICT: OK\nLooks good, no related incidents found."` must parse as OK, and add tests for BLOCK, a missing verdict (REVIEW), and the disagreement rule. Delete any keyword-based verdict test.
+   - Add a harmless sample PR `data/pr_1043_readme_typo.diff` (fixes a typo in a README, about 6 lines). Run `uv run python aegis.py review data/pr_1042_payment_retry.diff` and `uv run python aegis.py review data/pr_1043_readme_typo.diff` (memory is already loaded; do not reload) and record both outputs (stdout only, ANSI stripped) in `docs/verdict_check.md`. The risky PR should BLOCK and the typo PR should be OK; if not, say so plainly in the doc.
+2. Add Novita as a provider profile (the team's sponsor LLM platform):
+   - Add `.env.novita.example` with: `LLM_PROVIDER="custom"`, `LLM_MODEL="openai/qwen/qwen3.8-flash"`, `LLM_ENDPOINT="https://api.novita.ai/openai/v1"`, `LLM_API_KEY=""` (fill in), `EMBEDDING_PROVIDER="openai_compatible"`, `EMBEDDING_MODEL="baai/bge-m3"`, `EMBEDDING_ENDPOINT="https://api.novita.ai/openai/v1"`, `EMBEDDING_API_KEY=""`, `EMBEDDING_DIMENSIONS=1024`, `TELEMETRY_DISABLED=1`, `AUTO_FEEDBACK=false`, and separate absolute storage roots ending in `.cognee_novita_data`, `.cognee_novita_system`, `.cognee_novita_cache` (placeholders like the existing example), so Novita memory never mixes with local-model memory.
+   - Document in README: `cp .env.novita.example .env.novita`, fill the key, then run with `COGNEE_ENV_FILE=.env.novita uv run python aegis.py load` and the same prefix for `review`/`ask`; and let `demo.sh` honour an optional `ENV_FILE` variable that it exports as `COGNEE_ENV_FILE`.
+   - Make sure `.gitignore` ignores `.env.novita` and the new storage folders but not `.env.novita.example`.
+3. Run `uv run pytest -q`, then commit with a message that explains why. End the commit message with exactly this trailer line and no other trailers:
+   Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+   Do not push.
+
+Rules: read and edit only files inside this repository, and do not write scratch files outside it (no /tmp). Do not open `.env` or any `.env.*` file except the `.example` files, and do not print environment variables. Do not weaken a test to make it pass; fix the code.
