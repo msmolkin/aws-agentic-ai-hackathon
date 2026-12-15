@@ -166,13 +166,24 @@ def _collect_sources(results: list[object]) -> list[str]:
             evidence_text = None
             if isinstance(item, dict):
                 doc_name = item.get("document_name") or item.get("name") or item.get("source")
-                for key in ("text", "content", "chunk", "snippet"):
+                # Prefer explicit text-like fields, then scan all string values for a Source: line.
+                for key in ("text", "content", "chunk", "snippet", "raw_text"):
                     val = item.get(key)
                     if isinstance(val, str) and val.strip():
                         evidence_text = val
                         break
+                if not _source_name_from_text(evidence_text or ""):
+                    for val in item.values():
+                        if isinstance(val, str) and _source_name_from_text(val):
+                            evidence_text = val
+                            break
             elif isinstance(item, str):
                 evidence_text = item
+            # Also try the full result text when evidence snippet lacks a Source: line.
+            if not _source_name_from_text(evidence_text or ""):
+                result_text = _result_text(result)
+                if _source_name_from_text(result_text):
+                    evidence_text = result_text
             label = _source_label(dataset_name, doc_name if isinstance(doc_name, str) else None, evidence_text)
             if label:
                 add(label)
@@ -382,39 +393,100 @@ async def teach(correction: str) -> None:
         _err(f"failed to improve review_rules: {exc}")
 
 
-async def ask(question: str) -> None:
+def _parse_datasets_arg(args: list[str], default: list[str]):
+    """Parse optional --datasets a,b from args; returns (datasets, remaining_args)."""
+    datasets = list(default)
+    remaining: list[str] = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--datasets":
+            if i + 1 >= len(args):
+                _err("usage: python aegis.py ask --datasets a,b \"<question>\"")
+            raw = args[i + 1]
+            datasets = [d.strip() for d in raw.split(",") if d.strip()]
+            if not datasets:
+                _err("--datasets requires at least one dataset name")
+            unknown = [d for d in datasets if d not in DATASETS]
+            if unknown:
+                _err(f"unknown dataset(s): {', '.join(unknown)}. Known: {', '.join(ALL_DATASETS)}")
+            i += 2
+            continue
+        if args[i].startswith("--datasets="):
+            raw = args[i].split("=", 1)[1]
+            datasets = [d.strip() for d in raw.split(",") if d.strip()]
+            if not datasets:
+                _err("--datasets requires at least one dataset name")
+            unknown = [d for d in datasets if d not in DATASETS]
+            if unknown:
+                _err(f"unknown dataset(s): {', '.join(unknown)}. Known: {', '.join(ALL_DATASETS)}")
+            i += 1
+            continue
+        remaining.append(args[i])
+        i += 1
+    return datasets, remaining
+
+
+async def ask(question: str, datasets: list[str] | None = None) -> None:
     question = question.strip()
     if not question:
         _err("question is empty")
+    target_datasets = list(datasets) if datasets else list(ASK_DATASETS)
     try:
-        results = await _get_cognee().recall(question, datasets=ASK_DATASETS, include_references=True)
+        results = await _get_cognee().recall(question, datasets=target_datasets, include_references=True)
     except Exception as exc:
         _err(f"recall failed: {exc}")
     if results is None:
         results = []
     if not isinstance(results, (list, tuple)):
         results = [results]
-    texts = []
+    results = list(results)
+
+    # Group by dataset, preserving requested dataset order.
+    grouped_texts: dict[str, list[str]] = {ds: [] for ds in target_datasets}
+    grouped_results: dict[str, list[object]] = {ds: [] for ds in target_datasets}
     for result in results:
+        ds = _get_attr(result, "dataset_name", None)
+        ds_name = ds if isinstance(ds, str) and ds in grouped_texts else None
+        # If result's dataset is unknown but we only queried one dataset, attribute it there.
+        if ds_name is None and len(target_datasets) == 1:
+            ds_name = target_datasets[0]
+        if ds_name is None:
+            # skip results we can't attribute when grouping multiple datasets
+            continue
+        grouped_results[ds_name].append(result)
         text = _result_text(result)
         if text:
-            texts.append(text)
-    # dedupe
-    seen: set[str] = set()
-    out: list[str] = []
-    for t in texts:
-        if t not in seen:
-            seen.add(t)
-            out.append(t)
-    if not out:
-        print("No relevant memory found.")
-        return
-    print("\n\n".join(out))
-    sources = _collect_sources(list(results))
-    if sources:
+            grouped_texts[ds_name].append(text)
+
+    any_answer = False
+    for ds in target_datasets:
+        print(f"[{ds}]")
+        seen: set[str] = set()
+        out: list[str] = []
+        for t in grouped_texts.get(ds, []):
+            if t not in seen:
+                seen.add(t)
+                out.append(t)
+        if out:
+            any_answer = True
+            # One answer per dataset: join deduped chunks into a single block.
+            print("\n\n".join(out))
+        else:
+            print("No relevant memory found.")
+        sources = _collect_sources(grouped_results.get(ds, []))
         print("Sources:")
-        for s in sources:
-            print(f"- {s}")
+        if sources:
+            for s in sources:
+                print(f"- {s}")
+        else:
+            print("- (none)")
+        # blank line between dataset sections (but not required after last; harmless)
+        if ds != target_datasets[-1]:
+            print()
+
+    if not any_answer:
+        # still printed per-dataset "No relevant memory found." above; nothing extra needed.
+        return
 
 
 async def graph(out_path_str: str) -> None:
@@ -499,9 +571,11 @@ def main() -> None:
             _err('usage: python aegis.py teach "<correction>"')
         asyncio.run(teach(" ".join(sys.argv[2:])))
     elif command == "ask":
-        if len(sys.argv) < 3:
-            _err('usage: python aegis.py ask "<question>"')
-        asyncio.run(ask(" ".join(sys.argv[2:])))
+        args = sys.argv[2:]
+        datasets, remaining = _parse_datasets_arg(args, ASK_DATASETS)
+        if not remaining:
+            _err('usage: python aegis.py ask [--datasets a,b] "<question>"')
+        asyncio.run(ask(" ".join(remaining), datasets=datasets))
     elif command == "graph":
         out_path = "docs/memory_graph.html"
         args = sys.argv[2:]
@@ -514,7 +588,7 @@ def main() -> None:
             out_path = args[0]
         asyncio.run(graph(out_path))
     else:
-        print('Usage: python aegis.py load | review <diff-file> | teach "<correction>" | ask "<question>" | graph --out <file.html>')
+        print('Usage: python aegis.py load | review <diff-file> | teach "<correction>" | ask [--datasets a,b] "<question>" | graph --out <file.html>')
         sys.exit(1)
 
 

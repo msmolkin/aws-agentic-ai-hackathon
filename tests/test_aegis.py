@@ -47,6 +47,16 @@ def test_source_label_no_evidence():
     assert _source_label("review_rules", None, None) == "review_rules :: (no document evidence)"
 
 
+def test_source_label_from_realistic_evidence_dict():
+    # Realistic evidence entry as stored in cognee recall result metadata
+    evidence = {
+        "document_name": "text_7f3a9c2b1d4e",
+        "text": "Source: checkpoint_01M9XY9XNHXBRQNS2VX0BENTPQ.md\nDataset: checkpoints\n\n# Checkpoint 01M9XY9XNHXBRQNS2VX0BENTPQ\nDecision: split flat dataset into isolated datasets.",
+    }
+    label = _source_label("checkpoints", evidence.get("document_name"), evidence.get("text"))
+    assert label == "checkpoints :: checkpoint_01M9XY9XNHXBRQNS2VX0BENTPQ.md"
+
+
 def test_verdict_from_text_blocks_on_incident_markers():
     assert _verdict_from_text("This relates to INC-2041 and duplicate charge risk") == "BLOCK"
 

@@ -2,39 +2,66 @@
 
 # AegisGraph
 
-AegisGraph is a memory-backed reviewer that remembers past incidents and support tickets so risky AI-written changes are caught before they ship. Built for **Track 4: AI Code Review and Governance**.
+AegisGraph is a memory-backed AI code reviewer for **Track 4: AI Code Review and Governance**. It reviews PR diffs against remembered incidents, support tickets, and review rules, so risky changes are blocked with evidence — not guesswork.
 
-This repository includes sample incident/ticket data in `data/` and a small demo script that loads that context into a local Cognee memory and recalls it in a new process.
+**Who it's for:** teams shipping AI-written code who need governance grounded in real operational history.
 
-## Setup (uv)
+## Why memory matters
+A stateless reviewer sees only the diff. It would likely approve the sample PR (`data/pr_1042_payment_retry.diff`) because "more retries + linear backoff" sounds resilient. AegisGraph recalls **INC-2041** (duplicate-charge retry storm), **SUP-877** (customer charged twice after checkout timeout), and the review rules they produced — then returns `VERDICT: BLOCK` with cited sources. The memory is the difference between a plausible approval and a safe decision.
 
-Requirements: Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+## Architecture
+- **Cognee datasets (isolated, for provenance):** `incidents`, `tickets`, `review_rules`, `checkpoints` (mapped from `data/` by filename; checkpoint notes load into `checkpoints`).
+- **Ontology grounding:** `ontology/aegis.owl` (Incident, Ticket, Rule, Service, File, PR, Checkpoint) loaded in annotate mode.
+- **Provenance:** recall uses `include_references=True`; sources render as `dataset :: file name`.
+- **Learning:** `teach "<correction>"` stores reviewer feedback in `review_rules`, then runs `improve()` so future reviews reflect it.
+- **Sessions:** `review` uses a stable session id (`review-<diff-stem>`) for consistent recall context.
+- **Restart persistence:** Cognee data/system/cache live in repo-local `.cognee_*` dirs (absolute paths in `.env`) so memory survives process restarts.
+
+## Quick start (uv, local & keyless)
+Requirements: Python 3.12+ and [uv](https://docs.astral.sh/uv/). Default LLM/embeddings: local [Ollama](https://ollama.com/) (see `.env.example`).
 
 ```bash
 uv sync
-cp .env.example .env
+cp .env.example .env   # set absolute DATA_ROOT_DIRECTORY / SYSTEM_ROOT_DIRECTORY / CACHE_ROOT_DIRECTORY
+# optional for small local models: AUTO_FEEDBACK=false (already in .env.example)
+uv run python aegis.py load
 ```
 
-The default configuration uses a local [Ollama](https://ollama.com/) model, so no API key is required. Make sure Ollama is running and the configured models are available locally (see `.env.example`).
-
-> Note: `.env.example` uses absolute paths for Cognee storage. Update `DATA_ROOT_DIRECTORY`, `SYSTEM_ROOT_DIRECTORY`, and `CACHE_ROOT_DIRECTORY` to absolute paths on your machine so memory persists across venv rebuilds and restarts.
-
-## Restart success check
-
-Load the sample data into memory:
-
+## Demo commands
 ```bash
-uv run python memory_app.py load
+# 1) Memory-backed review (BLOCKs the risky retry PR, cites sources)
+uv run python aegis.py review data/pr_1042_payment_retry.diff
+
+# 2) Ask checkpoint memory (grouped by dataset, sources shown)
+uv run python aegis.py ask --datasets checkpoints \
+  "Why did AegisGraph switch from one flat dataset to separate datasets, and which Entire checkpoint shows that decision?"
+
+# 3) Teach the reviewer a new rule, then improve memory
+uv run python aegis.py teach "Never remove an idempotency check from payment handlers."
+
+# 4) Visualize memory graph
+uv run python aegis.py graph --out docs/memory_graph.html
+
+# One-shot stage demo (runs review + ask as separate processes)
+./demo.sh
 ```
 
-Then, in a **new process**, confirm the memory survives restart:
+## Entire usage (checkpointed agent sessions)
+AegisGraph's own development history is captured as Entire checkpoints and loaded as memory:
+- `01M9XXA539B5EMEC0BPAE7VKNE` — bootstrap (AegisGraph + cognee memory scaffold)
+- `01M9XXPMBHWEPNH58RGBDK9AQW` — flat baseline (single-dataset recall, no provenance)
+- `01M9XY9XNHXBRQNS2VX0BENTPQ` — **decision checkpoint:** refactor from flat dataset to isolated datasets + ontology (provenance)
+- `01M9XZ7RAP44SNPE54370B36TN` — self-explaining memory (ask/teach/improve over checkpoint memory)
 
-```bash
-uv run python memory_app.py ask "What caused the incident and which ticket is related?"
-```
+See `docs/entire_transcript.md` and `docs/self_explain_run.md` for captured evidence.
 
-A successful run should recall details from the stored incident and mention the related support ticket.
+## Bonus criteria
+- [x] **App explains its own development:** checkpoint notes in `data/checkpoint_*.md` + `docs/self_explain_run.md` + `ask --datasets checkpoints`.
+- [x] **Memory that learns:** `teach` stores corrections in `review_rules` and runs `improve()`; memory persists across restarts (`.cognee_*`).
+- [x] **Ontology grounding:** `ontology/aegis.owl` (Aegis concepts/relations) applied during load.
+- [x] **Visible memory:** `docs/memory_graph.html` / `docs/memory_graph.png` (regenerate with `aegis.py graph`).
+- [x] **Sample data only:** `data/` contains fake incident/ticket/rules/checkpoint notes for the demo.
 
-## Sample data
-
-The `data/` directory holds **sample data only** (a fake incident note and support ticket) used to demonstrate the memory workflow. Do not treat it as real production data.
+## Notes
+- Sample data only — do not treat as real production data. No secrets committed.
+- `review`/`ask` exit non-zero with a clear stderr error when recall fails (no silent false "OK").
