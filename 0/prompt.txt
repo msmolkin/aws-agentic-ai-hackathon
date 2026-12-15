@@ -1,0 +1,13 @@
+Make AegisGraph able to explain its own development (Entire stretch goal) and make its sources readable.
+
+1. Run `entire checkpoint explain 01M9XY9XNHXBRQNS2VX0BENTPQ` (this is the checkpoint of the commit that split memory into isolated datasets). Create `data/REDACTED.md` whose first line is `Entire checkpoint: 01M9XY9XNHXBRQNS2VX0BENTPQ`, followed by the commit it is linked to (`git log --grep 01M9XY9XNHXBRQNS2VX0BENTPQ --format='%h %s'`), the Intent and Files sections from that explain output, and a short "Decision" section (3 to 5 lines) summarising `docs/decision_pivot.md`: what was tried (one flat dataset), what was learned (verdicts could not cite sources), what changed (separate incidents/tickets/review_rules datasets, ontology, provenance). Do not copy tool-call lines from the transcript.
+2. In `aegis.py`, load files named `checkpoint_*.md` into a new `checkpoints` dataset, and include `checkpoints` in the datasets that `ask` searches (keep `review` on incidents, tickets and review_rules).
+3. Make `Sources:` readable: when an evidence snippet contains `Source: <file name>`, print `dataset :: file name` instead of the internal document id (fall back to the id).
+4. Add `graph`: `uv run python aegis.py graph --out docs/memory_graph.html` writes an interactive HTML view of the memory graph using `cognee.visualize_graph` (one file covering all datasets, or one per dataset if that is what the API needs). Commit the generated HTML if it is under 2 MB.
+5. Add `tests/test_aegis.py` with pytest unit tests for the pure helpers (dataset mapping from file names, source-name parsing, verdict parsing). No network and no cognee calls in tests. Add pytest as a dev dependency with uv and re-export `requirements.txt` (without dev dependencies).
+6. Run `uv run python aegis.py load` (slow with the local model; wait), then in a separate process run `uv run python aegis.py ask "Why did AegisGraph switch from one flat dataset to separate datasets, and which Entire checkpoint shows that decision?"` and `uv run python aegis.py review data/pr_1042_payment_retry.diff`. Save both outputs to `docs/self_explain_run.md`. Run `uv run pytest -q`.
+7. Commit with a message that explains why. End the commit message with exactly this trailer line and no other trailers:
+   Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+   Do not push.
+
+Rules: read and edit only files inside this repository. Do not open `.env` or anything outside the repository, and do not print environment variables.
