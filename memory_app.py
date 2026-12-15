@@ -2,6 +2,10 @@ import asyncio
 import pathlib
 import sys
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 import cognee
 
 DATASET = "starter"

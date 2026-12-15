@@ -1,0 +1,13 @@
+[project]
+name = "aegisgraph"
+version = "0.1.0"
+description = "Memory-backed reviewer for AI-written changes"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "cognee==1.6.13",
+    "python-dotenv",
+]
+
+[tool.uv]
+package = false
