@@ -88,5 +88,6 @@ See `docs/entire_transcript.md` and `docs/self_explain_run.md` for captured evid
 
 ## Security scan status
 
-- `app-security-score` on this repo reports 10/10, but its notes say neither scan actually ran: Snyk Code (SAST) is not yet enabled for our Snyk org, and its Alpine container cannot install `lancedb`, so the dependency scan fails there.
-- We ran `snyk test` on `requirements.txt` ourselves in a glibc Python container: 17 advisories, all in transitive dependencies of `cognee` (for example `orjson`, `httpx`, `litellm`), most with no fixed release yet. Our own code has no shell calls and binds nothing to a network port.
+- `app-security-score` against this public repo: **10/10**, with Snyk Code (SAST) run on our code and 0 findings. It first reported two low Path Traversal findings in `aegis.py`; checkpoints `01M9Y1H4KJ522MEHXYTF2JTPNP` and `01M9Y1TT59XHAYNFA5X9YXXT9S` fixed them (user paths are reduced to plain file names inside `data/` and `docs/`).
+- The tool's own dependency scan can't run here: its Alpine container has no `lancedb` wheel, so `cognee` can't be installed there.
+- We ran `snyk test` on `requirements.txt` ourselves in a glibc Python container: 17 advisories, all in transitive dependencies of `cognee` (for example `orjson`, `httpx`, `litellm`), most with no fixed release yet.
