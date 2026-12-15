@@ -1,0 +1,11 @@
+Snyk Code still reports one low-severity Path Traversal (python/PT) at `aegis.py` line 53, inside the new path helper: it still builds a path from the raw user string before checking containment, and Snyk's taint analysis does not treat the containment check as a sanitizer. Remove the taint at the source instead:
+
+- `review <diff>`: accept only a file name. Take `os.path.basename()` of the argument, require it to match `^[A-Za-z0-9._-]+\.diff$`, and open `DATA_DIR / name` where `DATA_DIR` is the repository's `data/` directory. Reject anything else with a clear one-line error and a non-zero exit. Keep accepting the existing usage `data/pr_1042_payment_retry.diff` (its basename is used).
+- `graph --out <file>`: same approach with `^[A-Za-z0-9._-]+\.html$` under the repository's `docs/` directory.
+- Remove the old helper if nothing else uses it, update the tests (accept `data/pr_1042_payment_retry.diff` and `pr_1042_payment_retry.diff`, reject `../x.diff` only if its basename is invalid, reject names with other extensions), README usage if needed, and `demo.sh` if needed.
+- Run `uv run pytest -q` and `uv run python -m py_compile aegis.py`.
+- Commit with a message that explains why (the remaining Snyk Code python/PT finding). End the commit message with exactly this trailer line and no other trailers:
+  Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+  Do not push.
+
+Rules: read and edit only files inside this repository, no scratch files outside it. Do not open `.env` or any `.env.*` file except `.example` files, and do not print environment variables. Do not run `load`.
