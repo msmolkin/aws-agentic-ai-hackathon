@@ -40,6 +40,10 @@ FILE_DATASET_MAP = {
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent
+DATA_DIR = REPO_ROOT / "data"
+DOCS_DIR = REPO_ROOT / "docs"
+_DIFF_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.diff$")
+_HTML_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.html$")
 
 
 def _err(message: str, code: int = 1) -> None:
@@ -47,14 +51,16 @@ def _err(message: str, code: int = 1) -> None:
     sys.exit(code)
 
 
-def _resolve_safe_path(user_path: str, allowed_base: pathlib.Path, *, label: str) -> pathlib.Path:
-    """Resolve a user-supplied path and require it to stay inside allowed_base."""
-    base = allowed_base.resolve()
-    target = pathlib.Path(user_path).resolve()
-    if base == target or base in target.parents:
-        return target
-    _err(f"{label} must be inside {base}: {user_path}")
-    return target  # unreachable
+def _safe_data_file(user_arg: str, *, pattern: re.Pattern[str], allowed_dir: pathlib.Path, label: str, example: str) -> pathlib.Path:
+    """Map a user-supplied file argument to a safe basename inside allowed_dir.
+
+    Only the basename is used; the name must match the given pattern. This avoids
+    constructing a path from attacker-controlled traversal segments.
+    """
+    name = os.path.basename(user_arg)
+    if not name or not pattern.fullmatch(name) or name in {".", ".."}:
+        _err(f"{label} must be a plain file name matching {pattern.pattern} in {allowed_dir} (example: {example})")
+    return allowed_dir / name
 
 
 def _build_ontology_config() -> dict | None:
@@ -309,11 +315,15 @@ async def load() -> None:
 
 
 async def review(diff_path_str: str) -> None:
-    diff_path = _resolve_safe_path(diff_path_str, REPO_ROOT, label="diff file")
-    if diff_path.suffix.lower() != ".diff":
-        _err("diff file must be a .diff file")
+    diff_path = _safe_data_file(
+        diff_path_str,
+        pattern=_DIFF_NAME_RE,
+        allowed_dir=DATA_DIR,
+        label="diff file",
+        example="data/pr_1042_payment_retry.diff",
+    )
     if not diff_path.is_file():
-        _err(f"diff file not found: {diff_path}")
+        _err(f"diff file not found in data/: {diff_path.name}")
     try:
         diff_text = diff_path.read_text(encoding="utf-8")
     except Exception as exc:
@@ -550,10 +560,13 @@ async def ask(question: str, datasets: list[str] | None = None) -> None:
 
 
 async def graph(out_path_str: str) -> None:
-    docs_dir = REPO_ROOT / "docs"
-    out_path = _resolve_safe_path(out_path_str, docs_dir, label="graph output")
-    if out_path.suffix.lower() != ".html":
-        _err("graph output must be an .html file")
+    out_path = _safe_data_file(
+        out_path_str,
+        pattern=_HTML_NAME_RE,
+        allowed_dir=DOCS_DIR,
+        label="graph output",
+        example="docs/memory_graph.html",
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     # cognee.visualize_graph in 1.6.13 accepts destination_file_path and dataset.

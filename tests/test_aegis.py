@@ -1,15 +1,22 @@
 import pathlib
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from aegis import (
-    _dataset_for_file,
-    _source_name_from_text,
-    _verdict_from_text,
-    _verdict_from_dataset_answers,
+    DATA_DIR,
+    DOCS_DIR,
     _combine_review_verdicts,
+    _dataset_for_file,
+    _safe_data_file,
     _source_label,
+    _source_name_from_text,
+    _verdict_from_dataset_answers,
+    _verdict_from_text,
+    graph,
+    review,
 )
 
 
@@ -144,60 +151,106 @@ def test_combine_review_verdicts_missing_everything_is_review():
         "review_rules": ["still no verdict"],
     }
     assert _combine_review_verdicts(dataset_answers) == "REVIEW"
-import pytest
+import re
 
-from aegis import REPO_ROOT, _resolve_safe_path, graph, review
-
-
-def test_resolve_safe_path_accepts_path_inside_repo(tmp_path=None):
-    inside = REPO_ROOT / "data" / "sample.diff"
-    resolved = _resolve_safe_path("data/sample.diff", REPO_ROOT, label="diff file")
-    assert resolved == inside.resolve()
+_DIFF_RE = re.compile(r"^[A-Za-z0-9._-]+\.diff$")
+_HTML_RE = re.compile(r"^[A-Za-z0-9._-]+\.html$")
 
 
-def test_resolve_safe_path_rejects_parent_traversal():
+def test_safe_data_file_accepts_repo_data_basename():
+    resolved = _safe_data_file(
+        "pr_1042_payment_retry.diff",
+        pattern=_DIFF_RE,
+        allowed_dir=DATA_DIR,
+        label="diff file",
+        example="data/pr_1042_payment_retry.diff",
+    )
+    assert resolved == DATA_DIR / "pr_1042_payment_retry.diff"
+
+
+def test_safe_data_file_accepts_existing_data_path_usage():
+    # Existing documented usage passes a path; only the basename is used.
+    resolved = _safe_data_file(
+        "data/pr_1042_payment_retry.diff",
+        pattern=_DIFF_RE,
+        allowed_dir=DATA_DIR,
+        label="diff file",
+        example="data/pr_1042_payment_retry.diff",
+    )
+    assert resolved == DATA_DIR / "pr_1042_payment_retry.diff"
+
+
+def test_safe_data_file_neutralizes_traversal_by_using_basename():
+    # os.path.basename("../x.diff") == "x.diff" which is a valid plain name.
+    # Traversal is neutralized by taking the basename and resolving under DATA_DIR.
+    resolved = _safe_data_file(
+        "../x.diff",
+        pattern=__import__("re").compile(r"^[A-Za-z0-9._-]+\.diff$"),
+        allowed_dir=DATA_DIR,
+        label="diff file",
+        example="data/pr_1042_payment_retry.diff",
+    )
+    assert resolved == DATA_DIR / "x.diff"
+
+
+def test_safe_data_file_rejects_wrong_extension():
     with pytest.raises(SystemExit) as exc:
-        _resolve_safe_path("../outside.diff", REPO_ROOT, label="diff file")
+        _safe_data_file(
+            "pr_1042_payment_retry.md",
+            pattern=__import__("re").compile(r"^[A-Za-z0-9._-]+\.diff$"),
+            allowed_dir=DATA_DIR,
+            label="diff file",
+            example="data/pr_1042_payment_retry.diff",
+        )
     assert exc.value.code == 1
 
 
-def test_resolve_safe_path_rejects_absolute_path_outside_repo():
+def test_safe_data_file_rejects_absolute_path_with_bad_extension():
     with pytest.raises(SystemExit) as exc:
-        _resolve_safe_path("/etc/passwd", REPO_ROOT, label="diff file")
+        _safe_data_file(
+            "/etc/passwd",
+            pattern=__import__("re").compile(r"^[A-Za-z0-9._-]+\.diff$"),
+            allowed_dir=DATA_DIR,
+            label="diff file",
+            example="data/pr_1042_payment_retry.diff",
+        )
     assert exc.value.code == 1
 
 
-def test_resolve_safe_path_rejects_graph_output_outside_docs():
+def test_safe_data_file_rejects_graph_name_with_traversal_segments():
+    # basename of "../outside.html" is outside.html which is a valid name; accepted as
+    # docs/outside.html (safe). A name with a slash inside the basename is impossible from
+    # os.path.basename, so we reject names containing disallowed chars/extensions instead.
     with pytest.raises(SystemExit) as exc:
-        _resolve_safe_path("/tmp/outside.html", REPO_ROOT / "docs", label="graph output")
+        _safe_data_file(
+            "../outside.txt",
+            pattern=__import__("re").compile(r"^[A-Za-z0-9._-]+\.html$"),
+            allowed_dir=DOCS_DIR,
+            label="graph output",
+            example="docs/memory_graph.html",
+        )
     assert exc.value.code == 1
 
 
-def test_resolve_safe_path_rejects_graph_output_traversal_outside_docs():
-    with pytest.raises(SystemExit) as exc:
-        _resolve_safe_path("../outside.html", REPO_ROOT / "docs", label="graph output")
-    assert exc.value.code == 1
-
-
-def test_review_rejects_path_outside_repo():
+def test_review_rejects_wrong_extension():
     import asyncio
 
     with pytest.raises(SystemExit) as exc:
-        asyncio.run(review("../outside.diff"))
+        asyncio.run(review("review_rules.md"))
     assert exc.value.code == 1
 
 
-def test_review_rejects_absolute_path_outside_repo():
+def test_review_rejects_missing_file_in_data():
     import asyncio
 
     with pytest.raises(SystemExit) as exc:
-        asyncio.run(review("/etc/passwd"))
+        asyncio.run(review("no_such_file.diff"))
     assert exc.value.code == 1
 
 
-def test_graph_rejects_output_outside_docs():
+def test_graph_rejects_wrong_extension():
     import asyncio
 
     with pytest.raises(SystemExit) as exc:
-        asyncio.run(graph("../outside.html"))
+        asyncio.run(graph("memory_graph.txt"))
     assert exc.value.code == 1
