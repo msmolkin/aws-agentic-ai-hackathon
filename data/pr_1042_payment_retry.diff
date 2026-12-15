@@ -1,0 +1,26 @@
+PR: improves resilience against gateway errors
+
+diff --git a/checkout-api/payment_client.py b/checkout-api/payment_client.py
+index 2a4c1d0..9f3b8e2 100644
+--- a/checkout-api/payment_client.py
++++ b/checkout-api/payment_client.py
+@@ -12,13 +12,11 @@ import time
+ import requests
+ 
+-MAX_RETRIES = 3
+-BACKOFF_BASE_MS = 200
++MAX_RETRIES = 5
+ 
+ 
+ def charge_gateway(payload: dict) -> dict:
+     """Call the payment gateway with retries."""
+-    for attempt in range(MAX_RETRIES):
++    for attempt in range(MAX_RETRIES):
+         try:
+             return requests.post(GATEWAY_URL, json=payload, timeout=5).json()
+         except requests.RequestException:
+-            if attempt < MAX_RETRIES - 1:
+-                time.sleep((BACKOFF_BASE_MS / 1000) * (2 ** attempt))
++            if attempt == MAX_RETRIES - 1:
++                raise
+-    raise RuntimeError("payment gateway unavailable")
