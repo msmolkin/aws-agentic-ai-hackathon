@@ -1,0 +1,11 @@
+`docs/verdict_check.md` shows two real problems with the review verdict. Fix them in code (do not weaken tests):
+
+1. Stale answers: `review` uses a fixed `session_id` (`review-<diff stem>`), so a re-run of the same diff can replay answers cached in that session from earlier runs (that is why old answers without a `VERDICT:` line came back). Give every review run a fresh session id (for example `review-<diff stem>-<short uuid4>`), and print the session id once at the top of the output so a follow-up `ask` can reuse it.
+2. One bad dataset answer flips the result: with "BLOCK wins", a single hallucinated BLOCK from one dataset blocked a README typo PR. Change the combination rule: the `review_rules` dataset answer decides the verdict when it has an explicit `VERDICT:` line (the rules are the policy), and the incidents/tickets answers are printed as supporting evidence. If `review_rules` has no explicit verdict, fall back to: BLOCK only if at least two datasets say BLOCK, OK if at least two say OK, otherwise REVIEW. Update the docstrings and README wording to match, and add unit tests for each branch.
+3. Add a `--provider-note` free line to `docs/verdict_check.md` explaining that small local models (8B) may ignore the verdict instruction, and that the stronger hosted profile (`.env.novita.example`) is the recommended demo setup.
+4. Run `uv run pytest -q`. Do not run the slow `load`. You may run `uv run python aegis.py review data/pr_1043_readme_typo.diff` once to check the new output format, and append that output (stdout only, ANSI stripped) to `docs/verdict_check.md` under a heading `After reliability fix (local 8B model)`.
+5. Commit with a message that explains why. End the commit message with exactly this trailer line and no other trailers:
+   Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+   Do not push.
+
+Rules: read and edit only files inside this repository, and do not write scratch files outside it (no /tmp). Do not open `.env` or any `.env.*` file except `.example` files, and do not print environment variables.

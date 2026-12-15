@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01M9Y0MXY4ADQT6855GFGB3706",
+  "session_id": "ses_d83f9b053ffeMUnjKDkgmcUbTg",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-15T23:29:52.315219429Z",
+  "branch": "main",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "README.md",
+    "aegis.py",
+    "docs/verdict_check.md",
+    "tests/test_aegis.py"
+  ],
+  "agent": "OpenCode",
+  "model": "",
+  "turn_id": "f10b919d4ca9",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 41297,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 296448,
+    "output_tokens": 10535,
+    "api_call_count": 18
+  },
+  "session_token_usage": {
+    "input_tokens": 41297,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 296448,
+    "output_tokens": 10535,
+    "api_call_count": 18
+  },
+  "redaction": {
+    "replacements": 42,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "custom": 2,
+      "entropy": 40,
+      "key_context": 0,
+      "pii": 2,
+      "provider_token": 0,
+      "shell_stdin": 0
+    },
+    "custom_rules_active": 5,
+    "pii": {
+      "EMAIL": 2,
+      "IP": 0,
+      "PHONE": 0
+    }
+  }
+}
