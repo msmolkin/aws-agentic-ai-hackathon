@@ -1,0 +1,11 @@
+Snyk Code (run through the event's app-security-score tool against this public repo) reports two low-severity Path Traversal findings (rule python/PT) in `aegis.py`: the `review` command builds `pathlib.Path` straight from the user-supplied diff path (around line 299), and `graph` does the same for `--out` (around line 538). Fix both at the root:
+
+1. Add one small helper that resolves a user-supplied path with `Path(...).resolve()` and rejects it unless it stays inside an allowed base directory resolved from the repository root (the directory containing `aegis.py`): diffs must be inside the repository, and graph output must be inside the repository's `docs/` directory. Check containment with `base == target or base in target.parents`. On rejection, print a clear one-line error and exit non-zero, like the other errors.
+2. Use the helper in `review` and `graph` (and anywhere else a user-supplied path is opened or written). Keep `.diff` and `.html` checks.
+3. Add unit tests: a path inside the repo is accepted, `../outside.diff` and an absolute path like `/etc/passwd` are rejected, and a graph output outside `docs/` is rejected.
+4. Run `uv run pytest -q` and `uv run python -m py_compile aegis.py`.
+5. Commit with a message that explains why (mention it addresses the two Snyk Code python/PT findings). End the commit message with exactly this trailer line and no other trailers:
+   Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+   Do not push.
+
+Rules: read and edit only files inside this repository, and do not write scratch files outside it (no /tmp). Do not open `.env` or any `.env.*` file except `.example` files, and do not print environment variables. Do not run `load`.
