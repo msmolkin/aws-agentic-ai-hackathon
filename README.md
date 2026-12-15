@@ -80,3 +80,13 @@ See `docs/entire_transcript.md` and `docs/self_explain_run.md` for captured evid
 ## Notes
 - Sample data only — do not treat as real production data. No secrets committed.
 - `review`/`ask` exit non-zero with a clear stderr error when recall fails (no silent false "OK").
+
+## Verified results
+
+- Hosted model run (`docs/hosted_demo_run.md`): the risky retry PR is BLOCKed, the README typo PR is OK, and the app names its own decision checkpoint `01M9XY9XNHXBRQNS2VX0BENTPQ` when asked why memory was split.
+- Small local models (8B) can ignore the verdict instruction; see `docs/verdict_check.md`. Use a hosted profile such as `.env.novita.example` for the demo.
+
+## Security scan status
+
+- `app-security-score` on this repo reports 10/10, but its notes say neither scan actually ran: Snyk Code (SAST) is not yet enabled for our Snyk org, and its Alpine container cannot install `lancedb`, so the dependency scan fails there.
+- We ran `snyk test` on `requirements.txt` ourselves in a glibc Python container: 17 advisories, all in transitive dependencies of `cognee` (for example `orjson`, `httpx`, `litellm`), most with no fixed release yet. Our own code has no shell calls and binds nothing to a network port.
