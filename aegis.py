@@ -1,18 +1,31 @@
 import asyncio
 import pathlib
+import re
 import sys
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-import cognee
+_cognee = None
+
+
+def _get_cognee():
+    global _cognee
+    if _cognee is None:
+        import cognee as _cognee_mod
+
+        _cognee = _cognee_mod
+    return _cognee
 
 DATASETS = {
     "incidents": "incidents",
     "tickets": "tickets",
     "review_rules": "review_rules",
+    "checkpoints": "checkpoints",
 }
+REVIEW_DATASETS = ["incidents", "tickets", "review_rules"]
+ASK_DATASETS = list(DATASETS.values())
 ALL_DATASETS = list(DATASETS.values())
 ONTOLOGY_PATH = pathlib.Path("ontology/aegis.owl")
 
@@ -47,7 +60,39 @@ def _build_ontology_config() -> dict | None:
 
 
 def _dataset_for_file(path: pathlib.Path) -> str:
-    return FILE_DATASET_MAP.get(path.name, "review_rules")
+    if path.name in FILE_DATASET_MAP:
+        return FILE_DATASET_MAP[path.name]
+    if path.name.startswith("checkpoint_") and path.suffix == ".md":
+        return "checkpoints"
+    return "review_rules"
+
+
+def _source_name_from_text(text: str) -> str | None:
+    """Extract a human-readable source file name from evidence/snippet text."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    # Prefer explicit "Source: <name>" line we embed in loaded payloads.
+    m = re.search(r"(?m)^\s*Source:\s*([A-Za-z0-9._-]+)\s*$", text)
+    if m:
+        return m.group(1)
+    # Fallback: first markdown filename-looking token.
+    m = re.search(r"\b([A-Za-z0-9_.-]+\.md)\b", text)
+    if m:
+        return m.group(1)
+    return None
+
+
+def _source_label(dataset_name: str | None, doc_name: str | None, evidence_text: str | None = None) -> str:
+    """Format a source label as 'dataset :: file name' when possible."""
+    readable = _source_name_from_text(evidence_text or "") or _source_name_from_text(doc_name or "")
+    name = readable or (doc_name.strip() if isinstance(doc_name, str) and doc_name.strip() else None)
+    if dataset_name and name:
+        return f"{dataset_name} :: {name}"
+    if name:
+        return name
+    if dataset_name:
+        return f"{dataset_name.strip()} :: (no document evidence)"
+    return ""
 
 
 def _get_attr(obj: object, name: str, default=None):
@@ -88,7 +133,7 @@ def _result_text(result: object) -> str:
 
 
 def _collect_sources(results: list[object]) -> list[str]:
-    """Build provenance list from dataset_name and evidence document_name."""
+    """Build provenance list from dataset_name and evidence document_name/text."""
     sources: list[str] = []
     seen: set[str] = set()
 
@@ -109,29 +154,38 @@ def _collect_sources(results: list[object]) -> list[str]:
                 metadata = {}
 
         evidence = metadata.get("evidence")
-        doc_names: list[str] = []
+        items: list[object] = []
         if isinstance(evidence, list):
-            for item in evidence:
-                if isinstance(item, dict):
-                    doc = item.get("document_name") or item.get("name") or item.get("source")
-                    if isinstance(doc, str) and doc.strip():
-                        doc_names.append(doc.strip())
-                elif isinstance(item, str) and item.strip():
-                    doc_names.append(item.strip())
+            items = evidence
         elif isinstance(evidence, dict):
-            doc = evidence.get("document_name") or evidence.get("name") or evidence.get("source")
-            if isinstance(doc, str) and doc.strip():
-                doc_names.append(doc.strip())
+            items = [evidence]
 
-        if doc_names:
-            for doc in doc_names:
-                if dataset_name:
-                    add(f"{dataset_name} :: {doc}")
-                else:
-                    add(doc)
-        elif isinstance(dataset_name, str) and dataset_name.strip():
-            # At least attribute the dataset even if no document evidence is present
-            add(f"{dataset_name.strip()} :: (no document evidence)")
+        found = False
+        for item in items:
+            doc_name = None
+            evidence_text = None
+            if isinstance(item, dict):
+                doc_name = item.get("document_name") or item.get("name") or item.get("source")
+                for key in ("text", "content", "chunk", "snippet"):
+                    val = item.get(key)
+                    if isinstance(val, str) and val.strip():
+                        evidence_text = val
+                        break
+            elif isinstance(item, str):
+                evidence_text = item
+            label = _source_label(dataset_name, doc_name if isinstance(doc_name, str) else None, evidence_text)
+            if label:
+                add(label)
+                found = True
+
+        if not found:
+            # Fall back to parsing the result text itself for an embedded Source: line.
+            label = _source_label(dataset_name, None, _result_text(result))
+            if label:
+                add(label)
+            elif isinstance(dataset_name, str) and dataset_name.strip():
+                # At least attribute the dataset even if no document evidence is present
+                add(f"{dataset_name.strip()} :: (no document evidence)")
 
     return sources
 
@@ -191,7 +245,7 @@ async def load() -> None:
             kwargs = dict(dataset_name=dataset)
             if ontology_config:
                 kwargs["config"] = ontology_config
-            await cognee.remember(payload, **kwargs)
+            await _get_cognee().remember(payload, **kwargs)
             print(f"Loaded {path.name} -> {dataset}")
             loaded += 1
         except Exception as exc:
@@ -238,9 +292,9 @@ async def review(diff_path_str: str) -> None:
     session_id = f"review-{diff_path.stem}"
 
     try:
-        results = await cognee.recall(
+        results = await _get_cognee().recall(
             question,
-            datasets=ALL_DATASETS,
+            datasets=REVIEW_DATASETS,
             include_references=True,
             session_id=session_id,
         )
@@ -308,7 +362,7 @@ async def teach(correction: str) -> None:
         kwargs = dict(dataset_name="review_rules")
         if ontology_config:
             kwargs["config"] = ontology_config
-        await cognee.remember(
+        await _get_cognee().remember(
             f"Source: reviewer_feedback\nDataset: review_rules\n\nReviewer correction/rule:\n{correction}",
             **kwargs,
         )
@@ -317,7 +371,7 @@ async def teach(correction: str) -> None:
         _err(f"failed to store correction: {exc}")
 
     try:
-        result = await cognee.improve(dataset="review_rules")
+        result = await _get_cognee().improve(dataset="review_rules")
         # improve may return an object/dict; print a concise confirmation
         status = _get_attr(result, "status", None)
         if status:
@@ -333,7 +387,7 @@ async def ask(question: str) -> None:
     if not question:
         _err("question is empty")
     try:
-        results = await cognee.recall(question, datasets=ALL_DATASETS, include_references=True)
+        results = await _get_cognee().recall(question, datasets=ASK_DATASETS, include_references=True)
     except Exception as exc:
         _err(f"recall failed: {exc}")
     if results is None:
@@ -363,6 +417,75 @@ async def ask(question: str) -> None:
             print(f"- {s}")
 
 
+async def graph(out_path_str: str) -> None:
+    out_path = pathlib.Path(out_path_str)
+    if out_path.suffix.lower() != ".html":
+        _err("graph output must be an .html file")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # cognee.visualize_graph in 1.6.13 accepts destination_file_path and dataset.
+    # Try a single combined graph first; fall back to per-dataset graphs if needed.
+    try:
+        result = await _get_cognee().visualize_graph(destination_file_path=str(out_path))
+        # Some versions return path/None; verify file exists.
+        if out_path.is_file():
+            print(f"Wrote graph to {out_path}")
+            return
+        # if no file but result points somewhere, report it
+        if isinstance(result, str) and pathlib.Path(result).is_file():
+            print(f"Wrote graph to {result}")
+            return
+    except TypeError:
+        # Older/newer signature mismatch; try minimal call.
+        pass
+    except Exception:
+        # Fall back to per-dataset below.
+        pass
+
+    # Fallback: generate one file per dataset and also an index if multiple.
+    generated: list[pathlib.Path] = []
+    for dataset in ALL_DATASETS:
+        target = out_path if len(ALL_DATASETS) == 1 else out_path.with_name(f"{out_path.stem}_{dataset}{out_path.suffix}")
+        try:
+            await _get_cognee().visualize_graph(destination_file_path=str(target), dataset=dataset)
+        except TypeError:
+            # Some APIs use dataset_name.
+            await _get_cognee().visualize_graph(destination_file_path=str(target), dataset_name=dataset)
+        if target.is_file():
+            generated.append(target)
+
+    if not generated:
+        _err("graph visualization failed: no output file was created")
+
+    if len(generated) == 1:
+        # Ensure requested name exists.
+        if generated[0] != out_path and not out_path.exists():
+            generated[0].replace(out_path)
+            print(f"Wrote graph to {out_path}")
+        else:
+            print(f"Wrote graph to {generated[0]}")
+        return
+
+    # Build a simple index page linking per-dataset graphs.
+    links = "\n".join(
+        f'<li><a href="{p.name}">{p.stem.replace(out_path.stem + "_", "")}</a></li>' for p in generated
+    )
+    html = f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>AegisGraph Memory Graph</title></head>
+<body>
+<h1>AegisGraph Memory Graph</h1>
+<p>Per-dataset views:</p>
+<ul>
+{links}
+</ul>
+</body></html>
+"""
+    out_path.write_text(html, encoding="utf-8")
+    print(f"Wrote graph index to {out_path}")
+    for p in generated:
+        print(f"- {p}")
+
+
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command == "load":
@@ -379,8 +502,19 @@ def main() -> None:
         if len(sys.argv) < 3:
             _err('usage: python aegis.py ask "<question>"')
         asyncio.run(ask(" ".join(sys.argv[2:])))
+    elif command == "graph":
+        out_path = "docs/memory_graph.html"
+        args = sys.argv[2:]
+        if "--out" in args:
+            i = args.index("--out")
+            if i + 1 >= len(args):
+                _err("usage: python aegis.py graph --out <file.html>")
+            out_path = args[i + 1]
+        elif len(args) == 1:
+            out_path = args[0]
+        asyncio.run(graph(out_path))
     else:
-        print('Usage: python aegis.py load | review <diff-file> | teach "<correction>" | ask "<question>"')
+        print('Usage: python aegis.py load | review <diff-file> | teach "<correction>" | ask "<question>" | graph --out <file.html>')
         sys.exit(1)
 
 
