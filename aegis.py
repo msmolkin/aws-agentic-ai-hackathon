@@ -39,9 +39,22 @@ FILE_DATASET_MAP = {
 }
 
 
+REPO_ROOT = pathlib.Path(__file__).resolve().parent
+
+
 def _err(message: str, code: int = 1) -> None:
     print(f"Error: {message}", file=sys.stderr)
     sys.exit(code)
+
+
+def _resolve_safe_path(user_path: str, allowed_base: pathlib.Path, *, label: str) -> pathlib.Path:
+    """Resolve a user-supplied path and require it to stay inside allowed_base."""
+    base = allowed_base.resolve()
+    target = pathlib.Path(user_path).resolve()
+    if base == target or base in target.parents:
+        return target
+    _err(f"{label} must be inside {base}: {user_path}")
+    return target  # unreachable
 
 
 def _build_ontology_config() -> dict | None:
@@ -296,7 +309,9 @@ async def load() -> None:
 
 
 async def review(diff_path_str: str) -> None:
-    diff_path = pathlib.Path(diff_path_str)
+    diff_path = _resolve_safe_path(diff_path_str, REPO_ROOT, label="diff file")
+    if diff_path.suffix.lower() != ".diff":
+        _err("diff file must be a .diff file")
     if not diff_path.is_file():
         _err(f"diff file not found: {diff_path}")
     try:
@@ -535,7 +550,8 @@ async def ask(question: str, datasets: list[str] | None = None) -> None:
 
 
 async def graph(out_path_str: str) -> None:
-    out_path = pathlib.Path(out_path_str)
+    docs_dir = REPO_ROOT / "docs"
+    out_path = _resolve_safe_path(out_path_str, docs_dir, label="graph output")
     if out_path.suffix.lower() != ".html":
         _err("graph output must be an .html file")
     out_path.parent.mkdir(parents=True, exist_ok=True)

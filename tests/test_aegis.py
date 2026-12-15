@@ -144,3 +144,60 @@ def test_combine_review_verdicts_missing_everything_is_review():
         "review_rules": ["still no verdict"],
     }
     assert _combine_review_verdicts(dataset_answers) == "REVIEW"
+import pytest
+
+from aegis import REPO_ROOT, _resolve_safe_path, graph, review
+
+
+def test_resolve_safe_path_accepts_path_inside_repo(tmp_path=None):
+    inside = REPO_ROOT / "data" / "sample.diff"
+    resolved = _resolve_safe_path("data/sample.diff", REPO_ROOT, label="diff file")
+    assert resolved == inside.resolve()
+
+
+def test_resolve_safe_path_rejects_parent_traversal():
+    with pytest.raises(SystemExit) as exc:
+        _resolve_safe_path("../outside.diff", REPO_ROOT, label="diff file")
+    assert exc.value.code == 1
+
+
+def test_resolve_safe_path_rejects_absolute_path_outside_repo():
+    with pytest.raises(SystemExit) as exc:
+        _resolve_safe_path("/etc/passwd", REPO_ROOT, label="diff file")
+    assert exc.value.code == 1
+
+
+def test_resolve_safe_path_rejects_graph_output_outside_docs():
+    with pytest.raises(SystemExit) as exc:
+        _resolve_safe_path("/tmp/outside.html", REPO_ROOT / "docs", label="graph output")
+    assert exc.value.code == 1
+
+
+def test_resolve_safe_path_rejects_graph_output_traversal_outside_docs():
+    with pytest.raises(SystemExit) as exc:
+        _resolve_safe_path("../outside.html", REPO_ROOT / "docs", label="graph output")
+    assert exc.value.code == 1
+
+
+def test_review_rejects_path_outside_repo():
+    import asyncio
+
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(review("../outside.diff"))
+    assert exc.value.code == 1
+
+
+def test_review_rejects_absolute_path_outside_repo():
+    import asyncio
+
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(review("/etc/passwd"))
+    assert exc.value.code == 1
+
+
+def test_graph_rejects_output_outside_docs():
+    import asyncio
+
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(graph("../outside.html"))
+    assert exc.value.code == 1
