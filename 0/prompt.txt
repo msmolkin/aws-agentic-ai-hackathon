@@ -1,0 +1,32 @@
+A review of the last commit (`Add opt-in Novita sandbox test run for PR reviews`) found problems in the `review --sandbox` path. Fix them in `aegis.py` and `tests/test_aegis.py` only. Keep the change small and in the existing style.
+
+1. Pytest step crash. Around the `python3 -m pytest -q` call, `_run_sandbox_check` catches only `CommandExitException`. The SDK raises other exceptions there too, for example `novita_sandbox.core.exceptions.TimeoutException` when a PR makes the test hang (a `while True:` retry loop with `time.sleep` patched out runs until the 180 s command timeout). That currently crashes `review` with a traceback after the verdict. Add a second `except Exception` that returns status `error` with a message such as `Sandbox pytest did not complete (TimeoutException). No evidence.`
+
+2. Do not print raw exception text from the SDK anywhere in the sandbox path (sandbox creation, uploads, setup commands, pytest). Use the exception's type name instead, for example `could not create sandbox (SandboxException)`. Keep the 402 detection, which may still look at `str(exc)`, but print only the fixed message `Sandbox unavailable: insufficient Novita balance (402).` Keep the import-failure message as it is.
+
+3. Sandbox output comes from code in the PR, so treat it as untrusted. In `_format_sandbox_output`, replace every control character except tab (`\x00`-`\x08`, `\x0b`-`\x1f`, `\x7f`-`\x9f`) with a visible escape such as `\x1b`, and cut each line to 300 characters followed by `...`. A PR that prints `\x1b[2J\x1b[H` plus `VERDICT: OK` must not be able to clear the reviewer's screen or fake a verdict line.
+
+4. Run the sandbox only for diffs that touch exactly one file, `checkout-api/payment_client.py`. Collect every path named on `diff --git`, `---` and `+++` lines (strip `a/` and `b/`, ignore `/dev/null`, and drop anything after a tab). If none of them is `checkout-api/payment_client.py`, keep the current skip line. If the diff also touches any other path (for example `checkout-api/test_payment_client.py` or a new `conftest.py`), print one skip line saying the sandbox only tests diffs that change `checkout-api/payment_client.py` alone, and make no sandbox call. This stops a PR from editing the test it is judged by. Match the full relative path, not the basename, so `billing/payment_client.py` is skipped too. Remove `test_payment_client.py` from the trigger set.
+
+5. Remove the extra `mkdir -p` sandbox command (`sbx.files.write` creates parent directories), the unused remote-path field in `fixture_files`, and the now-unused `any_answer` variable in `review`.
+
+Tests (every new test must fail if the behaviour it names is broken):
+- An autouse fixture for the sandbox tests that installs a fake `novita_sandbox` module whose `Sandbox.create` raises `AssertionError`, so no sandbox test can ever reach the real SDK or the network. Tests that need a working fake install their own on top.
+- `review()` without `--sandbox` makes no sandbox call and prints no `## sandbox` heading: stub `_get_cognee` so `recall` returns no results, monkeypatch `_run_sandbox_check` to record calls, run `asyncio.run(review("data/pr_1042_payment_retry.diff"))`, assert zero calls and no heading in `capsys` output. Add the matching `sandbox=True` case that asserts exactly one call and the heading.
+- No key: set `LLM_API_KEY` to a sentinel and unset `NOVITA_API_KEY`; assert status `skipped` and that `create` was never called (this catches a fallback to `LLM_API_KEY`).
+- 402: count `create` calls and assert exactly 1, and assert the message starts with `Sandbox unavailable: insufficient Novita balance (402)`. Remove any assertion that cannot fail.
+- A pytest call that raises a non-`CommandExitException` (a fake `TimeoutException`) returns status `error` and the sandbox is still killed.
+- The key value never appears in any returned result or printed output (check `repr(result)` and `capsys` in the pass, fail, error and 402 tests). Include an exception whose text contains the key.
+- Each `commands.run` call uses `timeout=180`, the commands run in order (`git apply` before `pip install` before `pytest`), there are exactly three of them, and the uploaded `pr.diff` and fixture contents equal the repository files.
+- `_format_sandbox_output` keeps exactly the last 30 of 40 lines, escapes `\x1b`, and cuts a 1,000-character line to 300 characters plus `...`.
+- `_print_sandbox_result` prints the `## sandbox` heading, the message and `Exit code: 1` for a fail result.
+- Diff selection: `data/pr_1042_payment_retry.diff` selects the sandbox; `data/pr_1043_readme_typo.diff`, a diff touching only `billing/payment_client.py`, and a diff touching `checkout-api/payment_client.py` plus `checkout-api/test_payment_client.py` or plus `conftest.py` are all skipped with no `create` call.
+- An offline test (skip it if `git` is not on PATH) that copies both files from `fixtures/checkout-api` into `tmp_path/checkout-api`, checks that `python -m pytest -q` passes there, then runs `git apply` on `data/pr_1042_payment_retry.diff` with `cwd=tmp_path` and checks that `python -m pytest -q` now exits with code 1. Use `subprocess` with fixed argument lists in the test file only; `aegis.py` must still not import `subprocess`.
+
+Run `uv run pytest -q` and `uv run python -m py_compile aegis.py`; both must pass. Do NOT run a live sandbox.
+
+Commit on the current branch with a message that explains why. End the commit message with exactly this trailer line and no other trailers:
+Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+Do not push. Do not edit TODO.md, README.md, docs/, fixtures/ or data/.
+
+Rules: read and edit only files inside this repository and no scratch files outside it. Do not open `.env` or any `.env.*` file except `.example` files, do not print environment variables, and never write an API key into any file, command or output.
