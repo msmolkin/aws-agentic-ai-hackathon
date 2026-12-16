@@ -314,7 +314,198 @@ async def load() -> None:
     print(f"Done. Loaded {loaded} file(s) into datasets: {', '.join(ALL_DATASETS)}.")
 
 
-async def review(diff_path_str: str) -> None:
+_SANDBOX_TARGET_FILE = "checkout-api/payment_client.py"
+
+
+def _sandbox_diff_paths(diff_text: str) -> list[str]:
+    """Collect every path named on diff --git/---/+++ lines (full relative paths)."""
+    paths: list[str] = []
+    seen: set[str] = set()
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split()
+            # diff --git a/<path> b/<path>
+            tokens = [p for p in parts[2:] if p.startswith(("a/", "b/"))]
+            for token in tokens:
+                name = token[2:]
+                if name not in seen:
+                    seen.add(name)
+                    paths.append(name)
+            continue
+        if not line.startswith(("+++ ", "--- ")):
+            continue
+        token = line[4:].strip()
+        # strip trailing tab metadata (e.g. timestamps)
+        token = token.split("\t", 1)[0]
+        if token == "/dev/null":
+            continue
+        if token.startswith(("a/", "b/")):
+            token = token[2:]
+        if token not in seen:
+            seen.add(token)
+            paths.append(token)
+    return paths
+
+
+def _sandbox_skip_reason(diff_path: pathlib.Path, diff_text: str) -> str | None:
+    """Return a skip reason, or None when the diff is eligible for sandbox run."""
+    paths = _sandbox_diff_paths(diff_text)
+    if _SANDBOX_TARGET_FILE not in paths:
+        return f"Skipped sandbox: {diff_path.name} does not touch a fixtures/checkout-api file."
+    if any(p != _SANDBOX_TARGET_FILE for p in paths):
+        return f"Skipped sandbox: only tests diffs that change {_SANDBOX_TARGET_FILE} alone."
+    return None
+
+
+def _format_sandbox_output(stdout: object, stderr: object, *, max_lines: int = 30, max_line_chars: int = 300) -> str:
+    def _sanitize(text: str) -> str:
+        out: list[str] = []
+        for ch in text:
+            code = ord(ch)
+            if ch == "\t" or (code >= 0x20 and code != 0x7F and not (0x80 <= code <= 0x9F)):
+                out.append(ch)
+            else:
+                out.append(f"\\x{code:02x}")
+        return "".join(out)
+
+    parts: list[str] = []
+    for label, value in (("stdout", stdout), ("stderr", stderr)):
+        text = value if isinstance(value, str) else ""
+        text = text.rstrip()
+        if not text:
+            continue
+        lines = text.splitlines()
+        tail = lines[-max_lines:]
+        parts.append(f"{label} (last {len(tail)} line(s)):")
+        for line in tail:
+            safe = _sanitize(line)
+            if len(safe) > max_line_chars:
+                safe = safe[:max_line_chars] + "..."
+            parts.append(safe)
+    if not parts:
+        return "(no output)"
+    return "\n".join(parts)
+
+
+def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
+    """Run the fixture tests in a Novita sandbox. Returns a result dict.
+
+    Keys: status ('pass'|'fail'|'error'|'skipped'), message, exit_code (optional),
+    output (optional). Never includes secrets.
+    """
+    skip_reason = _sandbox_skip_reason(diff_path, diff_text)
+    if skip_reason:
+        return {"status": "skipped", "message": skip_reason}
+
+    api_key = os.environ.get("NOVITA_API_KEY", "").strip()
+    if not api_key:
+        return {
+            "status": "skipped",
+            "message": "Skipped sandbox: NOVITA_API_KEY is not set (set it to run --sandbox).",
+        }
+
+    try:
+        from novita_sandbox import CommandExitException, Sandbox
+    except Exception as exc:
+        return {"status": "error", "message": f"Sandbox unavailable (novita_sandbox import failed): {exc}"}
+
+    fixture_dir = REPO_ROOT / "fixtures" / "checkout-api"
+    fixture_files = []
+    for name in ("payment_client.py", "test_payment_client.py"):
+        p = fixture_dir / name
+        if not p.is_file():
+            return {"status": "error", "message": f"Sandbox setup failed: missing fixture {p.name}."}
+        try:
+            fixture_files.append((name, p.read_text(encoding="utf-8")))
+        except Exception as exc:
+            return {"status": "error", "message": f"Sandbox setup failed: could not read {p.name} ({type(exc).__name__})."}
+
+    try:
+        sbx = Sandbox.create(timeout=300, api_key=api_key)
+    except Exception as exc:
+        msg = str(exc)
+        if "402" in msg or "insufficient balance" in msg.lower():
+            return {"status": "error", "message": "Sandbox unavailable: insufficient Novita balance (402)."}
+        return {"status": "error", "message": f"Sandbox unavailable: could not create sandbox ({type(exc).__name__})."}
+
+    try:
+        try:
+            for name, content in fixture_files:
+                # The diff patches checkout-api/payment_client.py, so the fixture must live
+                # at /tmp/aegis/checkout-api/ for `git apply` run from /tmp/aegis. Pytest is
+                # run from /tmp/aegis and will discover tests under checkout-api/.
+                sbx.files.write(f"/tmp/aegis/checkout-api/{name}", content)
+            sbx.files.write("/tmp/aegis/pr.diff", diff_text)
+        except Exception as exc:
+            return {"status": "error", "message": f"Sandbox setup failed while uploading files ({type(exc).__name__})."}
+
+        setup_commands = [
+            ("apply patch", "cd /tmp/aegis && git apply --check pr.diff && git apply pr.diff"),
+            ("install test deps", "python3 -m pip install -q pytest requests"),
+        ]
+        for label, cmd in setup_commands:
+            try:
+                sbx.commands.run(cmd, timeout=180)
+            except CommandExitException as exc:
+                out = _format_sandbox_output(getattr(exc, "stdout", ""), getattr(exc, "stderr", ""))
+                return {
+                    "status": "error",
+                    "message": f"Sandbox setup failed during '{label}' (exit {getattr(exc, 'exit_code', '?')}). No evidence.",
+                    "exit_code": getattr(exc, "exit_code", None),
+                    "output": out,
+                }
+            except Exception as exc:
+                return {"status": "error", "message": f"Sandbox setup failed during '{label}' ({type(exc).__name__})."}
+
+        pytest_cmd = "cd /tmp/aegis && python3 -m pytest -q"
+        try:
+            result = sbx.commands.run(pytest_cmd, timeout=180)
+            exit_code = getattr(result, "exit_code", 0)
+            out = _format_sandbox_output(getattr(result, "stdout", ""), getattr(result, "stderr", ""))
+        except CommandExitException as exc:
+            exit_code = getattr(exc, "exit_code", None)
+            out = _format_sandbox_output(getattr(exc, "stdout", ""), getattr(exc, "stderr", ""))
+        except Exception as exc:
+            return {
+                "status": "error",
+                "message": f"Sandbox pytest did not complete ({type(exc).__name__}). No evidence.",
+            }
+
+        if exit_code == 0:
+            return {"status": "pass", "message": "Sandbox pytest passed (exit 0).", "exit_code": 0, "output": out}
+        if exit_code == 1:
+            return {
+                "status": "fail",
+                "message": "Sandbox pytest failed (exit 1). Evidence against the PR.",
+                "exit_code": 1,
+                "output": out,
+            }
+        return {
+            "status": "error",
+            "message": f"Sandbox pytest error (exit {exit_code}). No evidence.",
+            "exit_code": exit_code,
+            "output": out,
+        }
+    finally:
+        try:
+            sbx.kill()
+        except Exception:
+            pass
+
+
+def _print_sandbox_result(result: dict) -> None:
+    print()
+    print("## sandbox")
+    print(result.get("message", "No sandbox result."))
+    exit_code = result.get("exit_code")
+    if exit_code is not None:
+        print(f"Exit code: {exit_code}")
+    output = result.get("output")
+    if output:
+        print(output)
+
+
+async def review(diff_path_str: str, *, sandbox: bool = False) -> None:
     diff_path = _safe_data_file(
         diff_path_str,
         pattern=_DIFF_NAME_RE,
@@ -411,13 +602,11 @@ async def review(diff_path_str: str) -> None:
     verdict = _combine_review_verdicts(dataset_answers)
     print(f"VERDICT: {verdict}")
 
-    any_answer = False
     for dataset in REVIEW_DATASETS:
         answers = dataset_answers.get(dataset, [])
         print()
         print(f"## {dataset}")
         if answers:
-            any_answer = True
             print("\n\n".join(answers))
         else:
             print("No relevant memory found.")
@@ -429,9 +618,9 @@ async def review(diff_path_str: str) -> None:
         else:
             print("- (none)")
 
-    if not any_answer:
-        # Verdict already printed (REVIEW by combination rule when nothing explicit).
-        return
+    if sandbox:
+        sandbox_result = _run_sandbox_check(diff_path, diff_text)
+        _print_sandbox_result(sandbox_result)
 
 
 async def teach(correction: str) -> None:
@@ -637,9 +826,21 @@ def main() -> None:
     if command == "load":
         asyncio.run(load())
     elif command == "review":
-        if len(sys.argv) < 3:
-            _err("usage: python aegis.py review <diff-file>")
-        asyncio.run(review(sys.argv[2]))
+        args = sys.argv[2:]
+        use_sandbox = False
+        diff_arg = None
+        for arg in args:
+            if arg == "--sandbox":
+                use_sandbox = True
+            elif arg.startswith("--"):
+                _err(f"unknown option: {arg}")
+            elif diff_arg is None:
+                diff_arg = arg
+            else:
+                _err("usage: python aegis.py review <diff-file> [--sandbox]")
+        if diff_arg is None:
+            _err("usage: python aegis.py review <diff-file> [--sandbox]")
+        asyncio.run(review(diff_arg, sandbox=use_sandbox))
     elif command == "teach":
         if len(sys.argv) < 3:
             _err('usage: python aegis.py teach "<correction>"')
@@ -662,7 +863,7 @@ def main() -> None:
             out_path = args[0]
         asyncio.run(graph(out_path))
     else:
-        print('Usage: python aegis.py load | review <diff-file> | teach "<correction>" | ask [--datasets a,b] "<question>" | graph --out <file.html>')
+        print('Usage: python aegis.py load | review <diff-file> [--sandbox] | teach "<correction>" | ask [--datasets a,b] "<question>" | graph --out <file.html>')
         sys.exit(1)
 
 

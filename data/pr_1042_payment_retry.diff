@@ -4,7 +4,7 @@ diff --git a/checkout-api/payment_client.py b/checkout-api/payment_client.py
 index 2a4c1d0..9f3b8e2 100644
 --- a/checkout-api/payment_client.py
 +++ b/checkout-api/payment_client.py
-@@ -12,13 +12,11 @@ import time
+@@ -12,15 +12,13 @@ import time
  import requests
  
 -MAX_RETRIES = 3
