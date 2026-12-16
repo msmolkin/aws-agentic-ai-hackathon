@@ -21,3 +21,6 @@ reports/
 
 # private team notes and keys (never commit)
 private/
+
+# local agent chat logs (never commit)
+CHAT_LOG.md
