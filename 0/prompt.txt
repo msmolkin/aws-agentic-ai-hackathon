@@ -1,0 +1,13 @@
+Two regressions in the `review --sandbox` code would still pass `tests/test_aegis.py`. Add tests that catch them. Edit only `tests/test_aegis.py`; do not change `aegis.py`.
+
+1. `_format_sandbox_output` keeps the last 30 lines by default. No test calls it without `max_lines`, so changing the default to 3 passes the suite. Add a test that calls it with 40 numbered stdout lines and no `max_lines` argument, and asserts that exactly lines 11 to 40 are kept, in order.
+
+2. The key must never leak through the sandbox-creation error path. No test makes `Sandbox.create` raise an exception whose text contains the key, so changing the create-failure message back to include `{exc}` passes the suite. Add two tests with a fake `Sandbox.create` that raises: one with a non-402 error whose text contains the key (for example `Exception(f"Illegal header value {key}")`), and one with a 402 error whose text contains the key (for example `Exception(f"402: insufficient balance for {key}")`). In both, assert the key is absent from `repr(result)` and from the output printed by `_print_sandbox_result(result)` (use `capsys`), and that the status is `error`. Use a fake key such as `nvta_TEST_KEY_123`, never a real one.
+
+Run `uv run pytest -q` and `uv run python -m py_compile aegis.py`; both must pass. Do NOT run a live sandbox.
+
+Commit on the current branch with a message that explains why. End the commit message with exactly this trailer line and no other trailers:
+Co-Authored-By: SmolkAI <[REDACTED_EMAIL]>
+Do not push.
+
+Rules: read and edit only files inside this repository and no scratch files outside it. Do not open `.env` or any `.env.*` file except `.example` files, do not print environment variables, and never write an API key into any file, command or output.
