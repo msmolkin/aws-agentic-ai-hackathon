@@ -2,7 +2,7 @@
 
 ## Novita credits: inference and sandbox
 
-Novita, one of the event sponsors, is giving us inference and sandbox credits. Chat calls already go through: on 2026-12-15 a test call to `qwen/qwen3.8-flash` was rejected with `403 NOT_ENOUGH_BALANCE` at 3:16 PM PST and succeeded at about 4:05 PM (embeddings weren't re-tested). Novita's balance API read $0.00 both times, so the credit seems to have arrived in a form that API doesn't show, probably a voucher.
+Novita, one of the event sponsors, is giving us inference and sandbox credits. Chat calls already go through: on 2026-12-15 a test call to `qwen/qwen3.8-flash` was rejected with `403 NOT_ENOUGH_BALANCE` at 3:16 PM PST and succeeded at about 4:05 PM. Novita's balance API read $0.00 both times, so the credit seems to have arrived in a form that API doesn't show, probably a voucher.
 
 Status on 2026-12-15, 4:52 PM PST: steps 0 and 1 are done on Novita. Chat and embeddings both work, and both sample PRs got the expected verdicts in fresh processes (`docs/novita_demo_run.md`). The voucher page and the optional balance and quota checks weren't looked at. Sandbox support (step 2) isn't written yet.
 
