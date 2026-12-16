@@ -6,6 +6,20 @@ AegisGraph is a memory-backed AI code reviewer for **Track 4: AI Code Review and
 
 **Who it's for:** teams shipping AI-written code who need governance grounded in real operational history.
 
+## Judge & Reviewer Quick Summary
+
+- **Live Companion Site & Interactive Graphs:** https://aegisgraph.smolkapps.com/ (mirror: https://aegisgraph.apps.smolkin.org/) — playable 59s & 3:20 demo videos, before/after PR inspector, clickable Cognee knowledge graphs, and full checkpoint table.
+- **Public GitHub Checkpoints (`refs/entire/checkpoints/*`):** clone the repo and run `entire checkpoint explain 01M9XY9XNHXBRQNS2VX0BENTPQ` (all 9 checkpoints are pushed publicly on GitHub).
+
+| Area | What Is Verified | Where to Inspect |
+|---|---|---|
+| **Entire (15%)** | 9 coding-agent checkpoints linked via `Entire-Checkpoint:` trailers (`01M9XXA539B5EMEC0BPAE7VKNE` .. `01M9Y1TT59XHAYNFA5X9YXXT9S`); Decision Checkpoint [`01M9XY9XNHXBRQNS2VX0BENTPQ`](https://github.com/msmolkin/aws-agentic-ai-hackathon/commit/365c17e) splits flat memory for provenance; Checkpoints 6–7 record honest transcript-audit fixes | `entire checkpoint explain 01M9XY9XNHXBRQNS2VX0BENTPQ` · [`docs/decision_pivot.md`](docs/decision_pivot.md) |
+| **Cognee (25%)** | 4 isolated datasets (`incidents`, `tickets`, `review_rules`, `checkpoints`), 6-class / 6-relation OWL ontology (`ontology/aegis.owl`), live runtime `recall(..., include_references=True, session_id=...)` persisting across restarts, plus verified live `teach` -> `cognee.improve()` | [`aegis.py`](aegis.py) · [`ontology/aegis.owl`](ontology/aegis.owl) · [`docs/memory_graph.html`](docs/memory_graph.html) |
+| **Novita AI (Sponsor)** | Verified live end-to-end on `qwen/qwen3.8-flash` + `baai/bge-m3` (`1024` dims): `pr_1042` returns `BLOCK` (`review-pr_1042_payment_retry-f5f509e4`), `pr_1043` returns `OK` (`review-pr_1043_readme_typo-fb13d2ec`), self-explain cites `01M9XY9XNHXBRQNS2VX0BENTPQ`, and live `teach` (`Improved review_rules (status: completed).`) recalls in a fresh process | [`docs/novita_demo_run.md`](https://github.com/msmolkin/aws-agentic-ai-hackathon/blob/post-deadline-novita/docs/novita_demo_run.md) (`post-deadline-novita`) |
+| **Snyk / Security (5%)** | `app-security-score` against this public repo returns **10/10** with Snyk Code (SAST) running and **0 findings** after Checkpoints 8–9; `30/30` unit tests pass. Disclosed openly: Alpine cannot build `lancedb` wheels, and `snyk test` in glibc Python 3.12 reports 17 advisories inside `cognee` transitive deps. First-party code makes 0 shell calls and binds 0 ports | [`tests/test_aegis.py`](tests/test_aegis.py) · [`#security-scan-status`](#security-scan-status) |
+
+> **Freeze & transparency note:** Submitted application code on `main` is frozen at pre-deadline commit [`3d29ccb`](https://github.com/msmolkin/aws-agentic-ai-hackathon/commit/3d29ccb) (tag `demo-videos`). Live Novita AI runs ([`docs/novita_demo_run.md`](https://github.com/msmolkin/aws-agentic-ai-hackathon/blob/post-deadline-novita/docs/novita_demo_run.md) on branch `post-deadline-novita`), live `teach`/`cognee.improve()` recall checks, and the companion website were recorded post-deadline without modifying application code.
+
 ## Why memory matters
 A stateless reviewer sees only the diff. It would likely approve the sample PR (`data/pr_1042_payment_retry.diff`) because raising retries from 3 to 5 under a PR titled "improves resilience against gateway errors" looks harmless on its own (even though it drops the backoff completely). AegisGraph recalls **INC-2041** (duplicate-charge retry storm), **SUP-877** (customer charged twice after checkout timeout), and the review rules they produced — then returns `VERDICT: BLOCK` with cited sources. The memory is the difference between a plausible approval and a safe decision.
 
@@ -79,9 +93,9 @@ See `docs/flat_baseline_run.md`, `docs/decision_pivot.md`, `docs/self_explain_ru
 
 ## Bonus criteria
 - [x] **App explains its own development:** checkpoint notes in `data/checkpoint_*.md` + `docs/self_explain_run.md` + `ask --datasets checkpoints`.
-- [x] **Memory that learns:** `teach` stores corrections in `review_rules` and runs `improve()`; memory persists across restarts (`.cognee_*`).
+- [x] **Memory that learns:** `teach` stores corrections in `review_rules` and runs `improve()`; verified live on Novita AI (`Improved review_rules (status: completed).`, recalled across a fresh process) and persists across restarts (`.cognee_*`).
 - [x] **Ontology grounding:** `ontology/aegis.owl` (Aegis concepts/relations) applied during load.
-- [x] **Visible memory:** `docs/memory_graph.html` (index linking the four per-dataset HTML graphs in `docs/memory_graph_*.html`; regenerate with `aegis.py graph`).
+- [x] **Visible memory:** `docs/memory_graph.html` (index linking the four per-dataset HTML graphs in `docs/memory_graph_*.html`; regenerate with `aegis.py graph`) and interactive viewer at https://aegisgraph.smolkapps.com/#graphs.
 - [x] **Sample data only:** `data/` contains fake incident/ticket/rules/checkpoint notes for the demo.
 
 ## Notes
@@ -90,8 +104,9 @@ See `docs/flat_baseline_run.md`, `docs/decision_pivot.md`, `docs/self_explain_ru
 
 ## Verified results
 
-- Hosted model run (`docs/hosted_demo_run.md`): the risky retry PR is BLOCKed, the README typo PR is OK, and the app names its own decision checkpoint `01M9XY9XNHXBRQNS2VX0BENTPQ` when asked why memory was split.
-- Small local models (8B) can ignore the verdict instruction; see `docs/verdict_check.md`. Use an OpenAI-compatible hosted profile for the demo (`.env.novita.example` provides the Novita template; `docs/hosted_demo_run.md` was recorded with an OpenAI-compatible hosted endpoint of the same shape).
+- **Novita AI hosted run (post-deadline, [`docs/novita_demo_run.md`](https://github.com/msmolkin/aws-agentic-ai-hackathon/blob/post-deadline-novita/docs/novita_demo_run.md) on branch `post-deadline-novita`):** `qwen/qwen3.8-flash` + `baai/bge-m3` (`1024` dims) blocks `pr_1042_payment_retry.diff` with cited sources across `incidents`, `tickets`, and `review_rules`, passes `pr_1043_readme_typo.diff` as `OK`, names `01M9XY9XNHXBRQNS2VX0BENTPQ` on `ask --datasets checkpoints`, and persists `teach` + `cognee.improve()` rules across cold process restarts.
+- **Pre-deadline hosted run (`docs/hosted_demo_run.md`):** recorded with an OpenAI-compatible hosted profile (`qwen3.7-flash` + `jina-embeddings-v3`, `1024` dims) showing the same `BLOCK` / `OK` / `01M9XY9XNHXBRQNS2VX0BENTPQ` behavior.
+- **Local 8B caveat (`docs/verdict_check.md`):** small local 8B models can ignore the explicit `VERDICT:` instruction; use a hosted OpenAI-compatible profile such as `.env.novita.example` for demos.
 
 ## Security scan status
 
