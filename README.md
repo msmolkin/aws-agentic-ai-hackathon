@@ -7,14 +7,14 @@ AegisGraph is a memory-backed AI code reviewer for **Track 4: AI Code Review and
 **Who it's for:** teams shipping AI-written code who need governance grounded in real operational history.
 
 ## Why memory matters
-A stateless reviewer sees only the diff. It would likely approve the sample PR (`data/pr_1042_payment_retry.diff`) because "more retries + linear backoff" sounds resilient. AegisGraph recalls **INC-2041** (duplicate-charge retry storm), **SUP-877** (customer charged twice after checkout timeout), and the review rules they produced — then returns `VERDICT: BLOCK` with cited sources. The memory is the difference between a plausible approval and a safe decision.
+A stateless reviewer sees only the diff. It would likely approve the sample PR (`data/pr_1042_payment_retry.diff`) because raising retries from 3 to 5 under a PR titled "improves resilience against gateway errors" looks harmless on its own (even though it drops the backoff completely). AegisGraph recalls **INC-2041** (duplicate-charge retry storm), **SUP-877** (customer charged twice after checkout timeout), and the review rules they produced — then returns `VERDICT: BLOCK` with cited sources. The memory is the difference between a plausible approval and a safe decision.
 
 ## Architecture
 - **Cognee datasets (isolated, for provenance):** `incidents`, `tickets`, `review_rules`, `checkpoints` (mapped from `data/` by filename; checkpoint notes load into `checkpoints`).
-- **Ontology grounding:** `ontology/aegis.owl` (Incident, Ticket, Rule, Service, File, PR, Checkpoint) loaded in annotate mode.
+- **Ontology grounding:** `ontology/aegis.owl` (`Service`, `Incident`, `SupportTicket`, `Customer`, `ReviewRule`, `CodeChange`) loaded in annotate mode.
 - **Provenance:** recall uses `include_references=True`; sources render as `dataset :: file name`.
 - **Learning:** `teach "<correction>"` stores reviewer feedback in `review_rules`, then runs `improve()` so future reviews reflect it.
-- **Sessions:** `review` uses a fresh session id per run (`review-<diff-stem>-<short-uuid>`) to avoid replaying cached answers, and prints the session id so a follow-up `ask` can reuse it.
+- **Sessions:** `review` uses a fresh session id per run (`review-<diff-stem>-<short-uuid>`) and prints it so runs stay isolated and never replay cached answers from earlier runs.
 - **Verdict combination:** the `review_rules` dataset decides when it gives an explicit `VERDICT:` line (policy). Incidents/tickets are supporting evidence. If `review_rules` has no explicit verdict, BLOCK needs at least two datasets, OK needs at least two, otherwise REVIEW.
 - **Restart persistence:** Cognee data/system/cache live in repo-local `.cognee_*` dirs (absolute paths in `.env`) so memory survives process restarts.
 
@@ -62,19 +62,24 @@ uv run python aegis.py graph --out docs/memory_graph.html
 ```
 
 ## Entire usage (checkpointed agent sessions)
-AegisGraph's own development history is captured as Entire checkpoints and loaded as memory:
-- `01M9XXA539B5EMEC0BPAE7VKNE` — bootstrap (AegisGraph + cognee memory scaffold)
-- `01M9XXPMBHWEPNH58RGBDK9AQW` — flat baseline (single-dataset recall, no provenance)
-- `01M9XY9XNHXBRQNS2VX0BENTPQ` — **decision checkpoint:** refactor from flat dataset to isolated datasets + ontology (provenance)
-- `01M9XZ7RAP44SNPE54370B36TN` — self-explaining memory (ask/teach/improve over checkpoint memory)
+AegisGraph's own development history is captured as 9 Entire checkpoints (and the decision checkpoint excerpt is loaded into memory):
+- `01M9XXA539B5EMEC0BPAE7VKNE` (`b472c48`) — bootstrap (`uv` setup + Cognee memory scaffold)
+- `01M9XXPMBHWEPNH58RGBDK9AQW` (`6a03e4b`) — flat baseline (single-dataset recall, no provenance)
+- `01M9XY9XNHXBRQNS2VX0BENTPQ` (`365c17e`) — **decision checkpoint:** refactor from flat dataset to isolated datasets + ontology (provenance)
+- `01M9XZ7RAP44SNPE54370B36TN` (`575ce78`) — self-explaining memory (`checkpoints` dataset, graph export, tests)
+- `01M9XZVF1GY0QR4MFJM58Y25W8` (`9d5f19a`) — demo UX polish (readable sources, `--datasets`, `demo.sh`, docs)
+- `01M9Y09TDF67FCSFB1E41AAHVE` (`16cf1ab`) — explicit model `VERDICT:` parsing (no keyword fallback) + Novita profile
+- `01M9Y0MXY4ADQT6855GFGB3706` (`75ca2a7`) — fresh session per review + `review_rules` policy authority
+- `01M9Y1H4KJ522MEHXYTF2JTPNP` (`ed348a6`) — Snyk Code path-traversal fixes in `review` and `graph`
+- `01M9Y1TT59XHAYNFA5X9YXXT9S` (`448c748`) — final Snyk Code path-traversal fix (plain file names inside `data/` and `docs/`)
 
-See `docs/entire_transcript.md` and `docs/self_explain_run.md` for captured evidence.
+See `docs/flat_baseline_run.md`, `docs/decision_pivot.md`, `docs/self_explain_run.md`, and `docs/hosted_demo_run.md` for captured evidence.
 
 ## Bonus criteria
 - [x] **App explains its own development:** checkpoint notes in `data/checkpoint_*.md` + `docs/self_explain_run.md` + `ask --datasets checkpoints`.
 - [x] **Memory that learns:** `teach` stores corrections in `review_rules` and runs `improve()`; memory persists across restarts (`.cognee_*`).
 - [x] **Ontology grounding:** `ontology/aegis.owl` (Aegis concepts/relations) applied during load.
-- [x] **Visible memory:** `docs/memory_graph.html` / `docs/memory_graph.png` (regenerate with `aegis.py graph`).
+- [x] **Visible memory:** `docs/memory_graph.html` (index linking the four per-dataset HTML graphs in `docs/memory_graph_*.html`; regenerate with `aegis.py graph`).
 - [x] **Sample data only:** `data/` contains fake incident/ticket/rules/checkpoint notes for the demo.
 
 ## Notes
@@ -84,7 +89,7 @@ See `docs/entire_transcript.md` and `docs/self_explain_run.md` for captured evid
 ## Verified results
 
 - Hosted model run (`docs/hosted_demo_run.md`): the risky retry PR is BLOCKed, the README typo PR is OK, and the app names its own decision checkpoint `01M9XY9XNHXBRQNS2VX0BENTPQ` when asked why memory was split.
-- Small local models (8B) can ignore the verdict instruction; see `docs/verdict_check.md`. Use a hosted profile such as `.env.novita.example` for the demo.
+- Small local models (8B) can ignore the verdict instruction; see `docs/verdict_check.md`. Use an OpenAI-compatible hosted profile for the demo (`.env.novita.example` provides the Novita template; `docs/hosted_demo_run.md` was recorded with an OpenAI-compatible hosted endpoint of the same shape).
 
 ## Security scan status
 
