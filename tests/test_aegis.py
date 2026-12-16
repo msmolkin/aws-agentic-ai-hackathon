@@ -770,3 +770,61 @@ def test_offline_fixture_diff_application_flips_pytest_result(tmp_path):
 
     after = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=tmp_path, capture_output=True, text=True, env=env)
     assert after.returncode == 1, after.stdout + after.stderr
+
+
+def test_format_sandbox_output_default_keeps_last_30_lines_in_order():
+    stdout = "".join(f"line{i}\n" for i in range(1, 41))
+    out = _format_sandbox_output(stdout, "")
+    # default max_lines is 30: keep exactly lines 11..40, in order
+    assert "stdout (last 30 line(s)):" in out
+    assert "line10" not in out
+    for i in range(11, 41):
+        assert f"line{i}" in out
+    kept = [line for line in out.splitlines() if line.startswith("line")]
+    assert kept == [f"line{i}" for i in range(11, 41)]
+
+
+def test_run_sandbox_check_create_failure_does_not_leak_key(monkeypatch, capsys):
+    key = "nvta_TEST_KEY_123"
+    monkeypatch.setenv("NOVITA_API_KEY", key)
+
+    class _Sandbox:
+        @staticmethod
+        def create(*args, **kwargs):
+            raise Exception(f"Illegal header value {key}")
+
+    mod = types.ModuleType("novita_sandbox")
+    mod.Sandbox = _Sandbox
+    mod.CommandExitException = _FakeCommandExitException
+    monkeypatch.setitem(sys.modules, "novita_sandbox", mod)
+
+    result = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
+    _print_sandbox_result(result)
+    printed = capsys.readouterr().out
+
+    assert result["status"] == "error"
+    assert key not in repr(result)
+    assert key not in printed
+
+
+def test_run_sandbox_check_create_402_does_not_leak_key(monkeypatch, capsys):
+    key = "nvta_TEST_KEY_123"
+    monkeypatch.setenv("NOVITA_API_KEY", key)
+
+    class _Sandbox:
+        @staticmethod
+        def create(*args, **kwargs):
+            raise Exception(f"402: insufficient balance for {key}")
+
+    mod = types.ModuleType("novita_sandbox")
+    mod.Sandbox = _Sandbox
+    mod.CommandExitException = _FakeCommandExitException
+    monkeypatch.setitem(sys.modules, "novita_sandbox", mod)
+
+    result = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
+    _print_sandbox_result(result)
+    printed = capsys.readouterr().out
+
+    assert result["status"] == "error"
+    assert key not in repr(result)
+    assert key not in printed
