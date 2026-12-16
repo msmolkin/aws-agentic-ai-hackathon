@@ -42,6 +42,8 @@ COGNEE_ENV_FILE=.env.novita uv run python aegis.py ask --datasets checkpoints "W
 
 `demo.sh` also honors an optional `ENV_FILE` variable (exported as `COGNEE_ENV_FILE`): `ENV_FILE=.env.novita ./demo.sh`.
 
+Verified on Novita on 2026-12-15 (after the submission deadline): the risky PR is BLOCKed, the typo PR is OK, and the app cites its decision checkpoint. See `docs/novita_demo_run.md`. Put the key in `.env.novita` itself; a blank `LLM_API_KEY=""` line there overrides a key exported in the shell.
+
 ## Demo commands
 ```bash
 # 1) Memory-backed review (BLOCKs the risky retry PR, cites sources)

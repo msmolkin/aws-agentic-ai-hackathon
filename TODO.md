@@ -4,16 +4,16 @@
 
 Novita, one of the event sponsors, is giving us inference and sandbox credits. Chat calls already go through: on 2026-12-15 a test call to `qwen/qwen3.8-flash` was rejected with `403 NOT_ENOUGH_BALANCE` at 3:16 PM PST and succeeded at about 4:05 PM (embeddings weren't re-tested). Novita's balance API read $0.00 both times, so the credit seems to have arrived in a form that API doesn't show, probably a voucher.
 
-Status on 2026-12-15: the inference profile (`.env.novita.example`, commit 16cf1ab) hasn't run end to end yet, and sandbox support isn't written. One API key covers both, so nothing needs to be rotated.
+Status on 2026-12-15, 4:52 PM PST: steps 0 and 1 are done on Novita. Chat and embeddings both work, and both sample PRs got the expected verdicts in fresh processes (`docs/novita_demo_run.md`). The voucher page and the optional balance and quota checks weren't looked at. Sandbox support (step 2) isn't written yet.
 
 ### 0. Set up the key and confirm the credits (a person, five minutes)
 
 - [ ] If the credits came as a voucher code, redeem it in the Novita console under **Billing → Vouchers → Add Voucher Code** (the Payments page is https://novita.ai/billing), and look there to see what's been applied.
-- [ ] Copy `.env.novita.example` to `.env.novita` on the machine that runs the demo, and open it in an editor:
+- [x] Copy `.env.novita.example` to `.env.novita` on the machine that runs the demo, and open it in an editor:
   - Type the Novita key in as `LLM_API_KEY` and add a `NOVITA_API_KEY` line with the same key, which the commands below and the sandbox SDK read. Don't leave either blank. Cognee loads the file named by `COGNEE_ENV_FILE` with `override=True`, so a blank line wipes out a key exported in the shell. `EMBEDDING_API_KEY` falls back to `LLM_API_KEY`, so delete that line or fill it in too.
   - Replace the `/ABSOLUTE/PATH/TO/REPO` placeholders with real paths. Cognee accepts them as absolute paths and then fails trying to create folders at the filesystem root.
   - `.env.*` is gitignored. Never type the key into a shell command, a commit or a coding-agent prompt. The commands below read it from the file inside a subshell and pass it to `curl` on stdin, so it doesn't show up in a transcript or in `ps`.
-- [ ] Make one small chat call. It costs a fraction of a cent, and it's the real test of whether the credits work, because the balance API can read 0 while calls succeed:
+- [x] Make one small chat call. It costs a fraction of a cent, and it's the real test of whether the credits work, because the balance API can read 0 while calls succeed:
 
   ```bash
   ( set -a; . ./.env.novita; set +a
@@ -38,24 +38,24 @@ Status on 2026-12-15: the inference profile (`.env.novita.example`, commit 16cf1
 
 `.env.novita.example` uses `qwen/qwen3.8-flash` as the LLM and `baai/bge-m3` for embeddings. Both IDs were in Novita's live model list on 2026-12-15. Qwen costs $0.15 per 1M input tokens and $0.47 per 1M output tokens, with a 1M-token context and structured outputs. bge-m3 costs $0.01 per 1M tokens and returns 1024-dimension vectors. `/openai/v1/models` lists only chat models by default, so add `?model_type=embedding` to see bge-m3.
 
-- [ ] Load memory into the separate Novita store:
+- [x] Load memory into the separate Novita store:
 
   ```bash
   COGNEE_ENV_FILE=.env.novita uv run python aegis.py load
   ```
 
   Don't point this profile at the local-model `.cognee_*` folders, because bge-m3 vectors have 1024 dimensions and the local nomic vectors have 768. The first run also downloads the bge-m3 tokenizer from Hugging Face (about 17 MB, once).
-- [ ] In a fresh process, review both sample PRs:
+- [x] In a fresh process, review both sample PRs:
   - `COGNEE_ENV_FILE=.env.novita uv run python aegis.py review data/pr_1042_payment_retry.diff` should print `VERDICT: BLOCK` and cite INC-2041, SUP-877 and the payment review rules.
   - `COGNEE_ENV_FILE=.env.novita uv run python aegis.py review data/pr_1043_readme_typo.diff` should print `VERDICT: OK`.
-- [ ] Ask the self-explain question and check that the answer cites `01M9XY9XNHXBRQNS2VX0BENTPQ`:
+- [x] Ask the self-explain question and check that the answer cites `01M9XY9XNHXBRQNS2VX0BENTPQ`:
 
   ```bash
   COGNEE_ENV_FILE=.env.novita uv run python aegis.py ask --datasets checkpoints "Why did AegisGraph switch from one flat dataset to separate datasets, and which Entire checkpoint shows that decision?"
   ```
 
-- [ ] Record all three outputs in `docs/novita_demo_run.md`, laid out like `docs/hosted_demo_run.md`, and update the README's Novita section with what actually happened.
-- [ ] `ENV_FILE=.env.novita ./demo.sh` should run cleanly as the stage demo.
+- [x] Record all three outputs in `docs/novita_demo_run.md`, laid out like `docs/hosted_demo_run.md`, and update the README's Novita section with what actually happened.
+- [x] `ENV_FILE=.env.novita ./demo.sh` should run cleanly as the stage demo.
 
 Done when both PRs get the expected verdict on Novita in a fresh process and the run is written down.
 
