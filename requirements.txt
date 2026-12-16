@@ -40,6 +40,7 @@ attrs==26.1.0
     # via
     #   aiohttp
     #   jsonschema
+    #   novita-sandbox
     #   referencing
 bcrypt==5.1.0
     # via pwdlib
@@ -51,6 +52,8 @@ botocore==1.45.1
     # via
     #   boto3
     #   s3transfer
+bracex==3.3
+    # via wcmatch
 cbor2==6.3.0
     # via cognee
 certifi==2026.11.20
@@ -96,6 +99,8 @@ dlt==1.30.0
     # via cognee
 dnspython==2.9.2
     # via email-validator
+dockerfile-parse==2.0.1
+    # via novita-sandbox
 email-validator==2.3.0
     # via fastapi-users
 enola-cli==0.5.4
@@ -159,11 +164,15 @@ hf-xet==1.8.2 ; platform_machine == 'aarch64' or platform_machine == 'amd64' or 
 hpack==4.2.0
     # via h2
 httpcore==1.0.9
-    # via httpx
+    # via
+    #   httpx
+    #   novita-sandbox
 httpcore2==2.18.1 ; sys_platform != 'emscripten'
     # via httpx2
 httpx==0.29.0
-    # via litellm
+    # via
+    #   litellm
+    #   novita-sandbox
 httpx2==2.18.1
     # via openai
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
@@ -269,6 +278,8 @@ nbformat==5.11.1
     # via cognee
 networkx==3.7
     # via cognee
+novita-sandbox==2.1.6
+    # via aegisgraph
 numpy==2.5.5
     # via
     #   cognee
@@ -304,6 +315,7 @@ packaging==26.4
     #   lancedb
     #   limits
     #   litellm
+    #   novita-sandbox
     #   onnxruntime
     #   requirements-parser
 pandas==3.1.2
@@ -327,7 +339,9 @@ propcache==0.5.4
     #   aiohttp
     #   yarl
 protobuf==7.37.0
-    # via onnxruntime
+    # via
+    #   novita-sandbox
+    #   onnxruntime
 psutil==7.2.2
     # via cognee
 pwdlib==0.3.0
@@ -348,6 +362,7 @@ pydantic==2.14.4
     #   lance-namespace-urllib3-client
     #   lancedb
     #   litellm
+    #   novita-sandbox
     #   openai
     #   pydantic-settings
 pydantic-core==2.50.5
@@ -373,6 +388,7 @@ python-dateutil==4.0.0
     #   botocore
     #   dateparser
     #   lance-namespace-urllib3-client
+    #   novita-sandbox
     #   pandas
     #   pendulum
 python-dotenv==1.2.4
@@ -422,7 +438,9 @@ requests==2.34.2
 requirements-parser==0.13.1
     # via dlt
 rich==15.0.0
-    # via rich-argparse
+    # via
+    #   novita-sandbox
+    #   rich-argparse
 rich-argparse==1.8.0
     # via dlt
 rpds-py==2026.9.1
@@ -506,6 +524,7 @@ typing-extensions==4.16.0
     #   lance-namespace-urllib3-client
     #   limits
     #   litellm
+    #   novita-sandbox
     #   openai
     #   opentelemetry-api
     #   pydantic
@@ -538,6 +557,8 @@ urllib3==2.8.1
     #   requests
 uvicorn==0.57.0
     # via cognee
+wcmatch==10.2.1
+    # via novita-sandbox
 websockets==15.0.1
     # via cognee
 win-precise-time==1.4.2 ; (python_full_version < '3.13' and os_name == 'nt' and 'Darwin Kernel Version 22.' not in platform_version and 'Darwin Kernel Version 23.' not in platform_version) or (python_full_version < '3.13' and os_name == 'nt' and sys_platform != 'darwin')
