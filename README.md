@@ -9,16 +9,16 @@ AegisGraph is a memory-backed AI code reviewer for **Track 4: AI Code Review and
 ## Judge & Reviewer Quick Summary
 
 - **Live Companion Site & Interactive Graphs:** https://aegisgraph.smolkapps.com/ (mirror: https://aegisgraph.apps.smolkin.org/) — playable 59s & 3:20 demo videos, before/after PR inspector, clickable Cognee knowledge graphs, and full checkpoint table.
-- **Public GitHub Checkpoints (`refs/entire/checkpoints/*`):** clone the repo and run `entire checkpoint explain 01M9XY9XNHXBRQNS2VX0BENTPQ` (all 9 checkpoints are pushed publicly on GitHub).
+- **Public GitHub Checkpoints (`refs/entire/checkpoints/*`):** clone the repo and run `entire checkpoint explain 01M9XY9XNHXBRQNS2VX0BENTPQ` (all checkpoints are pushed publicly on GitHub: 9 from the submission and 3 added after the deadline).
 
 | Area | What Is Verified | Where to Inspect |
 |---|---|---|
-| **Entire (15%)** | 9 coding-agent checkpoints linked via `Entire-Checkpoint:` trailers (`01M9XXA539B5EMEC0BPAE7VKNE` .. `01M9Y1TT59XHAYNFA5X9YXXT9S`); Decision Checkpoint [`01M9XY9XNHXBRQNS2VX0BENTPQ`](https://github.com/msmolkin/aws-agentic-ai-hackathon/commit/365c17e) splits flat memory for provenance; Checkpoints 6–7 record honest transcript-audit fixes | `entire checkpoint explain 01M9XY9XNHXBRQNS2VX0BENTPQ` · [`docs/decision_pivot.md`](docs/decision_pivot.md) |
+| **Entire (15%)** | 9 coding-agent checkpoints linked via `Entire-Checkpoint:` trailers (`01M9XXA539B5EMEC0BPAE7VKNE` .. `01M9Y1TT59XHAYNFA5X9YXXT9S`); Decision Checkpoint [`01M9XY9XNHXBRQNS2VX0BENTPQ`](https://github.com/msmolkin/aws-agentic-ai-hackathon/commit/365c17e) splits flat memory for provenance; Checkpoints 6–7 record honest transcript-audit fixes. After the deadline, `01M9Y9DQSNGXTFVYY7CT7W66VC`, `01M9YHF5RTVQQJ0Z1TKF4743J7` and `01M9YHNXVAYN0R9S10R8PBZA91` record the opt-in Novita sandbox | `entire checkpoint explain 01M9XY9XNHXBRQNS2VX0BENTPQ` · [`docs/decision_pivot.md`](docs/decision_pivot.md) |
 | **Cognee (25%)** | 4 isolated datasets (`incidents`, `tickets`, `review_rules`, `checkpoints`), 6-class / 6-relation OWL ontology (`ontology/aegis.owl`), live runtime `recall(..., include_references=True, session_id=...)` persisting across restarts, plus verified live `teach` -> `cognee.improve()` | [`aegis.py`](aegis.py) · [`ontology/aegis.owl`](ontology/aegis.owl) · [`docs/memory_graph.html`](docs/memory_graph.html) |
-| **Novita AI (Sponsor)** | Verified live end-to-end on `qwen/qwen3.8-flash` + `baai/bge-m3` (`1024` dims): `pr_1042` returns `BLOCK` (`review-pr_1042_payment_retry-f5f509e4`), `pr_1043` returns `OK` (`review-pr_1043_readme_typo-fb13d2ec`), self-explain cites `01M9XY9XNHXBRQNS2VX0BENTPQ`, and live `teach` (`Improved review_rules (status: completed).`) recalls in a fresh process | [`docs/novita_demo_run.md`](docs/novita_demo_run.md) |
-| **Snyk / Security (5%)** | `app-security-score` against this public repo returns **10/10** with Snyk Code (SAST) running and **0 findings** after Checkpoints 8–9; `30/30` unit tests pass. Disclosed openly: Alpine cannot build `lancedb` wheels, and `snyk test` in glibc Python 3.12 reports 17 advisories inside `cognee` transitive deps. First-party code makes 0 shell calls and binds 0 ports | [`tests/test_aegis.py`](tests/test_aegis.py) · [`#security-scan-status`](#security-scan-status) |
+| **Novita AI (Sponsor)** | Verified live end-to-end on `qwen/qwen3.8-flash` + `baai/bge-m3` (`1024` dims): `pr_1042` returns `BLOCK` (`review-pr_1042_payment_retry-f5f509e4`), `pr_1043` returns `OK` (`review-pr_1043_readme_typo-fb13d2ec`), self-explain cites `01M9XY9XNHXBRQNS2VX0BENTPQ`, and live `teach` (`Improved review_rules (status: completed).`) recalls in a fresh process. After the deadline, `review --sandbox` ran `pr_1042`'s test in a Novita sandbox, where pytest exited with code 1 | [`docs/novita_demo_run.md`](docs/novita_demo_run.md) · [`docs/novita_sandbox_run.md`](docs/novita_sandbox_run.md) |
+| **Snyk / Security (5%)** | `app-security-score` against this public repo returns **10/10** with Snyk Code (SAST) running and **0 findings** after Checkpoints 8–9; `30/30` unit tests passed at submission (51 after the post-deadline sandbox work, Snyk Code still 0 findings). Disclosed openly: Alpine cannot build `lancedb` wheels, and `snyk test` in glibc Python 3.12 reports 17 advisories inside `cognee` transitive deps. First-party code makes 0 shell calls and binds 0 ports | [`tests/test_aegis.py`](tests/test_aegis.py) · [`#security-scan-status`](#security-scan-status) |
 
-> **Freeze & transparency note:** Submitted application code (`aegis.py`, `tests/`, `data/`, `ontology/`) is frozen at pre-deadline commit [`3d29ccb`](https://github.com/msmolkin/aws-agentic-ai-hackathon/commit/3d29ccb) (tag `demo-videos`). Live Novita AI runs ([`docs/novita_demo_run.md`](docs/novita_demo_run.md)), live `teach`/`cognee.improve()` recall checks, and the companion website were recorded post-deadline without modifying application code.
+> **Freeze & transparency note:** The application code we submitted (`aegis.py`, `tests/`, `data/`, `ontology/`) is commit [`3d29ccb`](https://github.com/msmolkin/aws-agentic-ai-hackathon/commit/3d29ccb) (tag `demo-videos`). These came after the deadline: the live Novita AI runs ([`docs/novita_demo_run.md`](docs/novita_demo_run.md)), live `teach`/`cognee.improve()` recall checks, the companion website, and the opt-in `review --sandbox` flag ([`docs/novita_sandbox_run.md`](docs/novita_sandbox_run.md)). The sandbox flag is the only post-deadline change to application code. It adds `fixtures/`, the sandbox code in `aegis.py` and its tests, and fixes the line counts in one diff header under `data/`; a review without `--sandbox` prints the same sections as before.
 
 ## Why memory matters
 A stateless reviewer sees only the diff. It would likely approve the sample PR (`data/pr_1042_payment_retry.diff`) because raising retries from 3 to 5 under a PR titled "improves resilience against gateway errors" looks harmless on its own (even though it drops the backoff completely). AegisGraph recalls **INC-2041** (duplicate-charge retry storm), **SUP-877** (customer charged twice after checkout timeout), and the review rules they produced — then returns `VERDICT: BLOCK` with cited sources. The memory is the difference between a plausible approval and a safe decision.
@@ -58,6 +58,16 @@ COGNEE_ENV_FILE=.env.novita uv run python aegis.py ask --datasets checkpoints "W
 
 Verified on Novita on 2026-12-15 (after the submission deadline): the risky PR is BLOCKed, the typo PR is OK, and the app cites its decision checkpoint. See `docs/novita_demo_run.md`. Put the key in `.env.novita` itself; a blank `LLM_API_KEY=""` line there overrides a key exported in the shell.
 
+### Optional: run the PR's tests in a Novita sandbox (added after the deadline)
+
+`review --sandbox` checks the risky PR by running code as well as recalling memory. It uploads a small copy of the pre-PR payment client (`fixtures/checkout-api/`), its retry test and the diff to a Novita sandbox, applies the diff there and runs pytest, so the PR's code never runs on the reviewer's machine. Add `NOVITA_API_KEY` to `.env.novita` (the same key as `LLM_API_KEY`), then:
+
+```bash
+COGNEE_ENV_FILE=.env.novita uv run python aegis.py review data/pr_1042_payment_retry.diff --sandbox
+```
+
+The result is printed under a `## sandbox` heading next to the memory evidence. It's evidence only and never changes the verdict: pytest exit 1 means the PR breaks the retry contract, and setup failures or other exit codes count as no evidence. Without a key, or for a diff that doesn't change `checkout-api/payment_client.py` alone (such as the typo PR), it prints one skip line and makes no sandbox call. A review without `--sandbox` never contacts the sandbox. The recorded run is in `docs/novita_sandbox_run.md`.
+
 ## Demo commands
 ```bash
 # 1) Memory-backed review (BLOCKs the risky retry PR, cites sources)
@@ -89,6 +99,11 @@ AegisGraph's own development history is captured as 9 Entire checkpoints (and th
 - `01M9Y1H4KJ522MEHXYTF2JTPNP` (`ed348a6`) — Snyk Code path-traversal fixes in `review` and `graph`
 - `01M9Y1TT59XHAYNFA5X9YXXT9S` (`448c748`) — final Snyk Code path-traversal fix (plain file names inside `data/` and `docs/`)
 
+After the deadline, three more checkpoints recorded the opt-in Novita sandbox:
+- `01M9Y9DQSNGXTFVYY7CT7W66VC` (`e9c8e8c`) — `review --sandbox`, the `fixtures/checkout-api` fixture and its retry test
+- `01M9YHF5RTVQQJ0Z1TKF4743J7` (`81dbeea`) — fixes from a review of that version: timeouts no longer crash the review, sandbox output is escaped, and only diffs that change `checkout-api/payment_client.py` alone run in the sandbox
+- `01M9YHNXVAYN0R9S10R8PBZA91` (`db4ea7a`) — tests for the output tail and for keeping the key out of error messages
+
 See `docs/flat_baseline_run.md`, `docs/decision_pivot.md`, `docs/self_explain_run.md`, and `docs/hosted_demo_run.md` for captured evidence.
 
 ## Bonus criteria
@@ -105,6 +120,7 @@ See `docs/flat_baseline_run.md`, `docs/decision_pivot.md`, `docs/self_explain_ru
 ## Verified results
 
 - **Novita AI hosted run (post-deadline, [`docs/novita_demo_run.md`](docs/novita_demo_run.md)):** `qwen/qwen3.8-flash` + `baai/bge-m3` (`1024` dims) blocks `pr_1042_payment_retry.diff` with cited sources across `incidents`, `tickets`, and `review_rules`, passes `pr_1043_readme_typo.diff` as `OK`, names `01M9XY9XNHXBRQNS2VX0BENTPQ` on `ask --datasets checkpoints`, and persists `teach` + `cognee.improve()` rules across cold process restarts.
+- **Novita sandbox run (post-deadline, [`docs/novita_sandbox_run.md`](docs/novita_sandbox_run.md)):** `review --sandbox` applies `pr_1042_payment_retry.diff` to the fixture inside a Novita sandbox, where pytest exits with code 1 (`assert 5 == 3`, five attempts instead of three); the typo PR skips the sandbox, and a review without `--sandbox` prints the same sections as before.
 - **Pre-deadline hosted run (`docs/hosted_demo_run.md`):** recorded with an OpenAI-compatible hosted profile (`qwen3.7-flash` + `jina-embeddings-v3`, `1024` dims) showing the same `BLOCK` / `OK` / `01M9XY9XNHXBRQNS2VX0BENTPQ` behavior.
 - **Local 8B caveat (`docs/verdict_check.md`):** small local 8B models can ignore the explicit `VERDICT:` instruction; use a hosted OpenAI-compatible profile such as `.env.novita.example` for demos.
 
@@ -112,4 +128,4 @@ See `docs/flat_baseline_run.md`, `docs/decision_pivot.md`, `docs/self_explain_ru
 
 - `app-security-score` against this public repo: **10/10**, with Snyk Code (SAST) run on our code and 0 findings. It first reported two low Path Traversal findings in `aegis.py`; checkpoints `01M9Y1H4KJ522MEHXYTF2JTPNP` and `01M9Y1TT59XHAYNFA5X9YXXT9S` fixed them (user paths are reduced to plain file names inside `data/` and `docs/`).
 - The tool's own dependency scan can't run here: its Alpine container has no `lancedb` wheel, so `cognee` can't be installed there.
-- We ran `snyk test` on `requirements.txt` ourselves in a glibc Python container: 17 advisories, all in transitive dependencies of `cognee` (for example `orjson`, `httpx`, `litellm`), most with no fixed release yet.
+- We ran `snyk test` on `requirements.txt` ourselves in a glibc Python container: 17 advisories, all in transitive dependencies of `cognee` (for example `orjson`, `httpx`, `litellm`), most with no fixed release yet. After the deadline we added `novita-sandbox` and ran both scans again: Snyk Code still reports 0 findings, and `snyk test` reports the same 17 advisories, none new (`httpx`, already flagged, is also one of its dependencies).
