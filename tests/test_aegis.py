@@ -1,6 +1,7 @@
 import os
 import pathlib
 import sys
+import types
 
 import pytest
 
@@ -260,7 +261,34 @@ def test_graph_rejects_wrong_extension():
 
 # --- sandbox wrapper tests (no network) ---
 
-from aegis import _fixture_diff_targets, _format_sandbox_output, _run_sandbox_check
+import asyncio
+import shutil
+import subprocess
+
+from aegis import _format_sandbox_output, _print_sandbox_result, _run_sandbox_check, _sandbox_diff_paths
+
+
+@pytest.fixture(autouse=True)
+def _no_real_novita_sandbox(monkeypatch):
+    """Prevent any sandbox test from reaching the real SDK/network."""
+    mod = types.ModuleType("novita_sandbox")
+
+    class _Sandbox:
+        @staticmethod
+        def create(*args, **kwargs):
+            raise AssertionError("real novita_sandbox.Sandbox.create must not be called in tests")
+
+    class _CommandExitException(Exception):
+        def __init__(self, exit_code=1, stdout="", stderr=""):
+            super().__init__(f"command exited {exit_code}")
+            self.exit_code = exit_code
+            self.stdout = stdout
+            self.stderr = stderr
+
+    mod.Sandbox = _Sandbox
+    mod.CommandExitException = _CommandExitException
+    monkeypatch.setitem(sys.modules, "novita_sandbox", mod)
+    return mod
 
 
 class _FakeResult:
@@ -322,8 +350,6 @@ class _FakeCommandExitException(Exception):
 
 
 def _install_fake_novita(monkeypatch, fake_sandbox, exc_class=_FakeCommandExitException):
-    import types, sys
-
     mod = types.ModuleType("novita_sandbox")
     mod.Sandbox = fake_sandbox
     mod.CommandExitException = exc_class
@@ -339,50 +365,130 @@ def _typo_diff_text():
     return (DATA_DIR / "pr_1043_readme_typo.diff").read_text(encoding="utf-8")
 
 
-def test_fixture_diff_targets_matches_payment_fixture():
-    targets = _fixture_diff_targets(_payment_diff_text())
-    names = [p.name for p in targets]
-    assert "payment_client.py" in names
-    # only files that exist as fixtures should be returned
-    assert all(p.parent == (REPO_ROOT / "fixtures" / "checkout-api") for p in targets)
+def test_sandbox_diff_paths_collects_git_and_file_headers():
+    diff = """diff --git a/checkout-api/payment_client.py b/checkout-api/payment_client.py
+--- a/checkout-api/payment_client.py
++++ b/checkout-api/payment_client.py
+@@ -1 +1 @@
+-x
++y
+"""
+    assert _sandbox_diff_paths(diff) == ["checkout-api/payment_client.py"]
 
 
-def test_fixture_diff_targets_skips_non_fixture_diff():
-    targets = _fixture_diff_targets(_typo_diff_text())
-    assert targets == []
-
-
-def test_format_sandbox_output_tails_lines():
-    out = _format_sandbox_output("a\nb\nc\n", "err1\nerr2\n", max_lines=2)
-    assert "stdout (last 2 line(s)):" in out
-    assert "b" in out
-    assert "c" in out
-    assert "a\nb\nc" not in out
-    assert "stderr (last 2 line(s)):" in out
-
-
-def test_run_sandbox_check_skips_when_no_key(monkeypatch):
+def test_sandbox_diff_selection_payment_only_selects(monkeypatch):
+    assert _sandbox_diff_paths(_payment_diff_text()) == ["checkout-api/payment_client.py"]
+    # eligible diff reaches the "no key" check (i.e. not skipped by diff selection)
     monkeypatch.delenv("NOVITA_API_KEY", raising=False)
     res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
     assert res["status"] == "skipped"
-    assert "NOVITA_API_KEY" in res["message"]
-    assert "skipped" in res["message"].lower()
+    assert res["message"] == "Skipped sandbox: NOVITA_API_KEY is not set (set it to run --sandbox)."
 
 
-def test_run_sandbox_check_skips_non_fixture_diff(monkeypatch):
-    monkeypatch.setenv("NOVITA_API_KEY", "dummy")  # should not be used
-    # Even with a key present, non-fixture diffs must skip before any sandbox call.
+def test_sandbox_diff_selection_skips_unrelated_and_other_paths(monkeypatch):
+    monkeypatch.setenv("NOVITA_API_KEY", "k")
+    # README typo: does not touch target
     res = _run_sandbox_check(DATA_DIR / "pr_1043_readme_typo.diff", _typo_diff_text())
     assert res["status"] == "skipped"
-    assert "does not touch a fixtures/checkout-api file" in res["message"]
+    assert "does not touch" in res["message"]
+
+    # same basename but different dir
+    other_dir = """diff --git a/billing/payment_client.py b/billing/payment_client.py
+--- a/billing/payment_client.py
++++ b/billing/payment_client.py
+@@ -1 +1 @@
+-a
++b
+"""
+    res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", other_dir)
+    assert res["status"] == "skipped"
+    assert "does not touch" in res["message"]
+
+    # touches target plus test file
+    plus_test = _payment_diff_text() + """
+diff --git a/checkout-api/test_payment_client.py b/checkout-api/test_payment_client.py
+--- a/checkout-api/test_payment_client.py
++++ b/checkout-api/test_payment_client.py
+@@ -1 +1 @@
+-a
++b
+"""
+    res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", plus_test)
+    assert res["status"] == "skipped"
+    assert "only tests diffs that change checkout-api/payment_client.py alone" in res["message"]
+
+    # touches target plus new conftest
+    plus_conf = _payment_diff_text() + """
+diff --git a/conftest.py b/conftest.py
+new file mode 100644
+--- /dev/null
++++ b/conftest.py
+@@ -0,0 +1 @@
++pass
+"""
+    res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", plus_conf)
+    assert res["status"] == "skipped"
+    assert "only tests diffs that change checkout-api/payment_client.py alone" in res["message"]
 
 
-def test_run_sandbox_check_pass(monkeypatch):
-    monkeypatch.setenv("NOVITA_API_KEY", "test-key")
+def test_format_sandbox_output_tails_lines_and_sanitizes():
+    out = _format_sandbox_output("".join(f"line{i}\n" for i in range(1, 41)), "err\x1b[2J\n", max_lines=30)
+    # keeps exactly last 30 lines
+    assert "stdout (last 30 line(s)):" in out
+    assert "line10" not in out
+    assert "line11" in out
+    assert "line40" in out
+    # escapes control chars
+    assert "\\x1b[2J" in out
+    assert "\x1b" not in out
+    # long line cut
+    long = "x" * 1000
+    out2 = _format_sandbox_output(long + "\n", "", max_lines=30)
+    # find the content line
+    content_lines = [l for l in out2.splitlines() if l.startswith("xxx")]
+    assert len(content_lines) == 1
+    assert content_lines[0].endswith("...")
+    assert len(content_lines[0]) == 303  # 300 + '...'
+
+
+def test_print_sandbox_result_includes_heading_message_exit_and_output(capsys):
+    _print_sandbox_result({"status": "fail", "message": "Sandbox pytest failed (exit 1). Evidence against the PR.", "exit_code": 1, "output": "stdout (last 1 line(s)):\n1 failed"})
+    out = capsys.readouterr().out
+    assert "## sandbox" in out
+    assert "Sandbox pytest failed (exit 1). Evidence against the PR." in out
+    assert "Exit code: 1" in out
+    assert "1 failed" in out
+
+
+def test_run_sandbox_check_skips_when_no_key_and_never_creates(monkeypatch):
+    sentinel = "SENTINEL-KEY"
+    monkeypatch.setenv("LLM_API_KEY", sentinel)
+    monkeypatch.delenv("NOVITA_API_KEY", raising=False)
+    calls = {"create": 0}
+
+    class _Sandbox:
+        @staticmethod
+        def create(*args, **kwargs):
+            calls["create"] += 1
+            raise AssertionError("should not create")
+
+    mod = types.ModuleType("novita_sandbox")
+    mod.Sandbox = _Sandbox
+    mod.CommandExitException = _FakeCommandExitException
+    monkeypatch.setitem(sys.modules, "novita_sandbox", mod)
+
+    res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
+    assert res["status"] == "skipped"
+    assert "NOVITA_API_KEY" in res["message"]
+    assert calls["create"] == 0
+
+
+def test_run_sandbox_check_pass(monkeypatch, capsys):
+    secret = "SECRET-NOVITA-KEY"
+    monkeypatch.setenv("NOVITA_API_KEY", secret)
     _FakeSandbox.created = []
     _FakeSandbox.killed = []
     fake_commands = _FakeCommands([
-        _FakeResult(0, "", ""),  # mkdir
         _FakeResult(0, "", ""),  # git apply --check && git apply
         _FakeResult(0, "installed", ""),  # pip install
         _FakeResult(0, "1 passed in 0.05s\n", ""),  # pytest
@@ -392,31 +498,40 @@ def test_run_sandbox_check_pass(monkeypatch):
     _install_fake_novita(monkeypatch, _FakeSandbox)
 
     res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
+    _print_sandbox_result(res)
+    printed = capsys.readouterr().out
 
     assert res["status"] == "pass"
     assert res["exit_code"] == 0
     assert "exit 0" in res["message"].lower()
-    assert "1 passed" in res["output"]
-    # key was passed to create but never printed; we only assert it was used
-    assert _FakeSandbox.created == [{"timeout": 300, "api_key": "test-key"}]
-    # files uploaded (fixture files + diff). Fixtures go under checkout-api/ to match diff paths.
+    # key was passed to create but never printed
+    assert _FakeSandbox.created == [{"timeout": 300, "api_key": secret}]
+    assert secret not in repr(res)
+    assert secret not in printed
+    # files uploaded (fixture files + diff). Fixtures go under checkout-api/.
     assert "/tmp/aegis/checkout-api/payment_client.py" in fake.files.written
     assert "/tmp/aegis/checkout-api/test_payment_client.py" in fake.files.written
     assert "/tmp/aegis/pr.diff" in fake.files.written
-    # three command phases after mkdir: apply, pip install, pytest
+    assert fake.files.written["/tmp/aegis/checkout-api/payment_client.py"] == (REPO_ROOT / "fixtures/checkout-api/payment_client.py").read_text(encoding="utf-8")
+    assert fake.files.written["/tmp/aegis/checkout-api/test_payment_client.py"] == (REPO_ROOT / "fixtures/checkout-api/test_payment_client.py").read_text(encoding="utf-8")
+    assert fake.files.written["/tmp/aegis/pr.diff"] == _payment_diff_text()
+    # exactly three command phases: apply, pip install, pytest (no mkdir)
     cmds = [c["cmd"] for c in fake.commands.calls]
-    assert any("git apply --check pr.diff && git apply pr.diff" in c for c in cmds)
-    assert any("python3 -m pip install -q pytest requests" in c for c in cmds)
-    assert any("python3 -m pytest -q" in c for c in cmds)
+    assert len(cmds) == 3
+    assert "mkdir" not in " ".join(cmds)
+    assert cmds[0] == "cd /tmp/aegis && git apply --check pr.diff && git apply pr.diff"
+    assert cmds[1] == "python3 -m pip install -q pytest requests"
+    assert cmds[2] == "cd /tmp/aegis && python3 -m pytest -q"
+    assert all(c["timeout"] == 180 for c in fake.commands.calls)
     # sandbox cleaned up
     assert _FakeSandbox.killed == [True]
 
 
-def test_run_sandbox_check_pytest_fail_is_evidence(monkeypatch):
-    monkeypatch.setenv("NOVITA_API_KEY", "test-key")
+def test_run_sandbox_check_pytest_fail_is_evidence(monkeypatch, capsys):
+    secret = "SECRET-NOVITA-KEY"
+    monkeypatch.setenv("NOVITA_API_KEY", secret)
     _FakeSandbox.killed = []
     fake_commands = _FakeCommands([
-        _FakeResult(0, "", ""),  # mkdir
         _FakeResult(0, "", ""),  # apply
         _FakeResult(0, "", ""),  # pip install
         _FakeCommandExitException(exit_code=1, stdout="FAILED test_payment_client.py::test_charge_gateway_retries_with_backoff\n1 failed\n", stderr=""),
@@ -426,19 +541,52 @@ def test_run_sandbox_check_pytest_fail_is_evidence(monkeypatch):
     _install_fake_novita(monkeypatch, _FakeSandbox)
 
     res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
+    _print_sandbox_result(res)
+    printed = capsys.readouterr().out
 
     assert res["status"] == "fail"
     assert res["exit_code"] == 1
     assert "evidence against the pr" in res["message"].lower()
     assert "1 failed" in res["output"]
+    assert secret not in repr(res)
+    assert secret not in printed
+    assert _FakeSandbox.killed == [True]
+
+
+def test_run_sandbox_check_pytest_timeout_exception_is_error(monkeypatch, capsys):
+    secret = "SECRET-NOVITA-KEY"
+    monkeypatch.setenv("NOVITA_API_KEY", secret)
+    _FakeSandbox.killed = []
+
+    class TimeoutException(Exception):
+        pass
+
+    fake_commands = _FakeCommands([
+        _FakeResult(0, "", ""),  # apply
+        _FakeResult(0, "", ""),  # pip install
+        TimeoutException("deadline exceeded"),  # pytest hangs / times out
+    ])
+    fake = _FakeSandbox(fake_commands)
+    _FakeSandbox._last_instance = fake
+    _install_fake_novita(monkeypatch, _FakeSandbox)
+
+    res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
+    _print_sandbox_result(res)
+    printed = capsys.readouterr().out
+
+    assert res["status"] == "error"
+    assert res["message"] == "Sandbox pytest did not complete (TimeoutException). No evidence."
+    assert "exit_code" not in res
+    assert secret not in repr(res)
+    assert secret not in printed
     assert _FakeSandbox.killed == [True]
 
 
 def test_run_sandbox_check_setup_failure_no_evidence(monkeypatch):
-    monkeypatch.setenv("NOVITA_API_KEY", "test-key")
+    secret = "SECRET-NOVITA-KEY"
+    monkeypatch.setenv("NOVITA_API_KEY", secret)
     _FakeSandbox.killed = []
     fake_commands = _FakeCommands([
-        _FakeResult(0, "", ""),  # mkdir
         _FakeCommandExitException(exit_code=1, stdout="", stderr="patch does not apply"),  # apply fails
     ])
     fake = _FakeSandbox(fake_commands)
@@ -453,8 +601,10 @@ def test_run_sandbox_check_setup_failure_no_evidence(monkeypatch):
     assert "patch does not apply" in (res.get("output") or "")
     # pip/pytest must not have run
     cmds = [c["cmd"] for c in fake.commands.calls]
+    assert len(cmds) == 1
     assert not any("pip install" in c for c in cmds)
     assert not any("pytest -q" in c for c in cmds)
+    assert secret not in repr(res)
     assert _FakeSandbox.killed == [True]
 
 
@@ -462,7 +612,6 @@ def test_run_sandbox_check_pytest_error_exit_is_no_evidence(monkeypatch):
     monkeypatch.setenv("NOVITA_API_KEY", "test-key")
     _FakeSandbox.killed = []
     fake_commands = _FakeCommands([
-        _FakeResult(0, "", ""),  # mkdir
         _FakeResult(0, "", ""),  # apply
         _FakeResult(0, "", ""),  # pip install
         _FakeCommandExitException(exit_code=2, stdout="", stderr="Interrupted"),
@@ -479,79 +628,104 @@ def test_run_sandbox_check_pytest_error_exit_is_no_evidence(monkeypatch):
     assert _FakeSandbox.killed == [True]
 
 
-def test_run_sandbox_check_create_402_reports_once(monkeypatch):
-    monkeypatch.setenv("NOVITA_API_KEY", "test-key")
+def test_run_sandbox_check_create_402_reports_once(monkeypatch, capsys):
+    secret = "SECRET-NOVITA-KEY"
+    monkeypatch.setenv("NOVITA_API_KEY", secret)
+    _FakeSandbox.created = []
     _FakeSandbox.killed = []
 
     class _FakeSandbox402:
         @classmethod
         def create(cls, timeout=None, api_key=None):
-            raise Exception("SandboxException: 402: insufficient balance")
+            _FakeSandbox.created.append({"timeout": timeout, "api_key": api_key})
+            raise Exception(f"SandboxException: 402: insufficient balance for {api_key}")
 
     _install_fake_novita(monkeypatch, _FakeSandbox402)
 
     res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
+    _print_sandbox_result(res)
+    printed = capsys.readouterr().out
 
     assert res["status"] == "error"
-    assert "402" in res["message"]
-    assert "insufficient" in res["message"].lower()
-    # no retry / no kill because sandbox was never created
+    assert res["message"] == "Sandbox unavailable: insufficient Novita balance (402)."
+    assert len(_FakeSandbox.created) == 1
     assert _FakeSandbox.killed == []
+    assert secret not in repr(res)
+    assert secret not in printed
 
 
-def test_run_sandbox_check_no_key_does_not_import_or_create(monkeypatch):
-    monkeypatch.delenv("NOVITA_API_KEY", raising=False)
-    import sys, types
-
-    # Make novita_sandbox import explode if called.
-    mod = types.ModuleType("novita_sandbox")
-    def _boom(*a, **k):
-        raise AssertionError("sandbox should not be created without key")
-    mod.Sandbox = type("S", (), {"create": staticmethod(_boom)})
-    mod.CommandExitException = Exception
-    monkeypatch.setitem(sys.modules, "novita_sandbox", mod)
+def test_run_sandbox_check_sdk_exception_text_never_leaks_key(monkeypatch, capsys):
+    secret = "SECRET-NOVITA-KEY"
+    monkeypatch.setenv("NOVITA_API_KEY", secret)
+    _FakeSandbox.killed = []
+    fake_commands = _FakeCommands([
+        Exception(f"boom with {secret}"),
+    ])
+    fake = _FakeSandbox(fake_commands)
+    _FakeSandbox._last_instance = fake
+    _install_fake_novita(monkeypatch, _FakeSandbox)
 
     res = _run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
-    assert res["status"] == "skipped"
-    assert "NOVITA_API_KEY" in res["message"]
+    _print_sandbox_result(res)
+    printed = capsys.readouterr().out
+
+    assert res["status"] == "error"
+    assert secret not in repr(res)
+    assert secret not in printed
+    assert "Exception" in res["message"]
+    assert _FakeSandbox.killed == [True]
 
 
-def test_review_without_sandbox_flag_makes_no_sandbox_call(monkeypatch):
-    # Ensure the CLI dispatch does not invoke sandbox when --sandbox is absent.
+def test_review_without_sandbox_flag_makes_no_sandbox_call(monkeypatch, capsys):
+    # Ensure the real review() path does not invoke sandbox when sandbox=False.
     import aegis as aegis_mod
 
-    called = {}
-    async def fake_review(diff, sandbox=False):
-        called["diff"] = diff
-        called["sandbox"] = sandbox
-    monkeypatch.setattr(aegis_mod, "review", fake_review)
-    monkeypatch.setattr(sys, "argv", ["aegis.py", "review", "data/pr_1042_payment_retry.diff"])
+    calls = {"n": 0}
 
-    aegis_mod.main()
+    def fake_run_sandbox_check(*args, **kwargs):
+        calls["n"] += 1
+        return {"status": "pass", "message": "should not run"}
 
-    assert called["diff"] == "data/pr_1042_payment_retry.diff"
-    assert called["sandbox"] is False
+    async def fake_recall(question, datasets, include_references=True, session_id=None, system_prompt=None):
+        return [{"text": "VERDICT: OK\nNo issues.", "dataset_name": datasets[0], "metadata": {"evidence": []}}]
+
+    monkeypatch.setattr(aegis_mod, "_run_sandbox_check", fake_run_sandbox_check)
+    monkeypatch.setattr(aegis_mod, "_get_cognee", lambda: types.SimpleNamespace(recall=fake_recall))
+
+    asyncio.run(aegis_mod.review("data/pr_1042_payment_retry.diff", sandbox=False))
+    out = capsys.readouterr().out
+
+    assert calls["n"] == 0
+    assert "## sandbox" not in out
 
 
-def test_review_with_sandbox_flag_passes_sandbox_true(monkeypatch):
+def test_review_with_sandbox_flag_calls_sandbox_once(monkeypatch, capsys):
     import aegis as aegis_mod
 
-    called = {}
-    async def fake_review(diff, sandbox=False):
-        called["diff"] = diff
-        called["sandbox"] = sandbox
-    monkeypatch.setattr(aegis_mod, "review", fake_review)
-    monkeypatch.setattr(sys, "argv", ["aegis.py", "review", "data/pr_1042_payment_retry.diff", "--sandbox"])
+    calls = {"n": 0}
 
-    aegis_mod.main()
+    def fake_run_sandbox_check(*args, **kwargs):
+        calls["n"] += 1
+        return {"status": "skipped", "message": "Skipped sandbox: test fake."}
 
-    assert called["diff"] == "data/pr_1042_payment_retry.diff"
-    assert called["sandbox"] is True
+    async def fake_recall(question, datasets, include_references=True, session_id=None, system_prompt=None):
+        return [{"text": "VERDICT: OK\nNo issues.", "dataset_name": datasets[0], "metadata": {"evidence": []}}]
+
+    monkeypatch.setattr(aegis_mod, "_run_sandbox_check", fake_run_sandbox_check)
+    monkeypatch.setattr(aegis_mod, "_get_cognee", lambda: types.SimpleNamespace(recall=fake_recall))
+
+    asyncio.run(aegis_mod.review("data/pr_1042_payment_retry.diff", sandbox=True))
+    out = capsys.readouterr().out
+
+    assert calls["n"] == 1
+    assert "## sandbox" in out
+    assert "Skipped sandbox: test fake." in out
 
 
 def test_run_sandbox_check_missing_fixture_file_is_error(monkeypatch, tmp_path):
     # If a fixture file is missing, report setup error (no sandbox call).
-    monkeypatch.setenv("NOVITA_API_KEY", "test-key")
+    secret = "SECRET-NOVITA-KEY"
+    monkeypatch.setenv("NOVITA_API_KEY", secret)
     import aegis as aegis_mod
 
     fake_fixture_dir = tmp_path / "fixtures" / "checkout-api"
@@ -560,27 +734,39 @@ def test_run_sandbox_check_missing_fixture_file_is_error(monkeypatch, tmp_path):
     (fake_fixture_dir / "payment_client.py").write_text("x", encoding="utf-8")
     monkeypatch.setattr(aegis_mod, "REPO_ROOT", tmp_path)
 
-    # prevent any real sandbox import usage
-    import sys, types
+    created = {"n": 0}
     mod = types.ModuleType("novita_sandbox")
-    mod.Sandbox = type("S", (), {"create": staticmethod(lambda **k: (_ for _ in ()).throw(AssertionError("should not create")))})
-    mod.CommandExitException = Exception
+    mod.Sandbox = type("S", (), {"create": staticmethod(lambda **k: created.__setitem__("n", created["n"] + 1) or (_ for _ in ()).throw(AssertionError("should not create")))})
+    mod.CommandExitException = _FakeCommandExitException
     monkeypatch.setitem(sys.modules, "novita_sandbox", mod)
 
-    # diff targets will be empty because fixture files don't exist at fake root; so craft a target-aware case
-    # by pointing targets to existing names: use real diff but our fixture dir lacks test file
-    # _fixture_diff_targets will look under REPO_ROOT/fixtures/checkout-api; we have payment_client.py only
     res = aegis_mod._run_sandbox_check(DATA_DIR / "pr_1042_payment_retry.diff", _payment_diff_text())
     assert res["status"] == "error"
     assert "missing fixture" in res["message"].lower()
+    assert created["n"] == 0
+    assert secret not in repr(res)
 
 
-@pytest.mark.skipif(not os.environ.get("NOVITA_API_KEY") or not os.environ.get("AEGIS_RUN_LIVE_SANDBOX"), reason="live Novita sandbox test disabled")
-def test_live_sandbox_payment_retry_diff_fails():
-    # Opt-in live test. Requires NOVITA_API_KEY and AEGIS_RUN_LIVE_SANDBOX=1.
-    # Not run in CI/offline default runs.
-    diff_path = DATA_DIR / "pr_1042_payment_retry.diff"
-    diff_text = diff_path.read_text(encoding="utf-8")
-    res = _run_sandbox_check(diff_path, diff_text)
-    assert res["status"] == "fail"
-    assert res["exit_code"] == 1
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+def test_offline_fixture_diff_application_flips_pytest_result(tmp_path):
+    """Offline: fixture passes before diff and fails after applying pr_1042."""
+    fixture_dir = REPO_ROOT / "fixtures" / "checkout-api"
+    target = tmp_path / "checkout-api"
+    target.mkdir(parents=True)
+    for name in ("payment_client.py", "test_payment_client.py"):
+        shutil.copy2(fixture_dir / name, target / name)
+
+    env = os.environ.copy()
+    env.pop("NOVITA_API_KEY", None)
+
+    before = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=tmp_path, capture_output=True, text=True, env=env)
+    assert before.returncode == 0, before.stdout + before.stderr
+
+    diff_path = REPO_ROOT / "data" / "pr_1042_payment_retry.diff"
+    apply_check = subprocess.run(["git", "apply", "--check", str(diff_path)], cwd=tmp_path, capture_output=True, text=True)
+    assert apply_check.returncode == 0, apply_check.stdout + apply_check.stderr
+    apply_res = subprocess.run(["git", "apply", str(diff_path)], cwd=tmp_path, capture_output=True, text=True)
+    assert apply_res.returncode == 0, apply_res.stdout + apply_res.stderr
+
+    after = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=tmp_path, capture_output=True, text=True, env=env)
+    assert after.returncode == 1, after.stdout + after.stderr

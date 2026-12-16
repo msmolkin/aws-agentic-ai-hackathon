@@ -314,37 +314,60 @@ async def load() -> None:
     print(f"Done. Loaded {loaded} file(s) into datasets: {', '.join(ALL_DATASETS)}.")
 
 
-def _fixture_diff_targets(diff_text: str) -> list[pathlib.Path]:
-    """Return fixture files (under fixtures/checkout-api) touched by a diff.
+_SANDBOX_TARGET_FILE = "checkout-api/payment_client.py"
 
-    Only basenames that map to an existing fixture file are returned. The mapping
-    is fixed and rooted at REPO_ROOT/fixtures/checkout-api to avoid constructing
-    paths from diff-controlled traversal segments.
-    """
-    fixture_dir = REPO_ROOT / "fixtures" / "checkout-api"
-    targets: list[pathlib.Path] = []
+
+def _sandbox_diff_paths(diff_text: str) -> list[str]:
+    """Collect every path named on diff --git/---/+++ lines (full relative paths)."""
+    paths: list[str] = []
     seen: set[str] = set()
     for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split()
+            # diff --git a/<path> b/<path>
+            tokens = [p for p in parts[2:] if p.startswith(("a/", "b/"))]
+            for token in tokens:
+                name = token[2:]
+                if name not in seen:
+                    seen.add(name)
+                    paths.append(name)
+            continue
         if not line.startswith(("+++ ", "--- ")):
             continue
         token = line[4:].strip()
+        # strip trailing tab metadata (e.g. timestamps)
+        token = token.split("\t", 1)[0]
         if token == "/dev/null":
             continue
         if token.startswith(("a/", "b/")):
             token = token[2:]
-        name = os.path.basename(token)
-        if name in seen:
-            continue
-        if name not in {"payment_client.py", "test_payment_client.py"}:
-            continue
-        candidate = fixture_dir / name
-        if candidate.is_file():
-            seen.add(name)
-            targets.append(candidate)
-    return targets
+        if token not in seen:
+            seen.add(token)
+            paths.append(token)
+    return paths
 
 
-def _format_sandbox_output(stdout: object, stderr: object, *, max_lines: int = 30) -> str:
+def _sandbox_skip_reason(diff_path: pathlib.Path, diff_text: str) -> str | None:
+    """Return a skip reason, or None when the diff is eligible for sandbox run."""
+    paths = _sandbox_diff_paths(diff_text)
+    if _SANDBOX_TARGET_FILE not in paths:
+        return f"Skipped sandbox: {diff_path.name} does not touch a fixtures/checkout-api file."
+    if any(p != _SANDBOX_TARGET_FILE for p in paths):
+        return f"Skipped sandbox: only tests diffs that change {_SANDBOX_TARGET_FILE} alone."
+    return None
+
+
+def _format_sandbox_output(stdout: object, stderr: object, *, max_lines: int = 30, max_line_chars: int = 300) -> str:
+    def _sanitize(text: str) -> str:
+        out: list[str] = []
+        for ch in text:
+            code = ord(ch)
+            if ch == "\t" or (code >= 0x20 and code != 0x7F and not (0x80 <= code <= 0x9F)):
+                out.append(ch)
+            else:
+                out.append(f"\\x{code:02x}")
+        return "".join(out)
+
     parts: list[str] = []
     for label, value in (("stdout", stdout), ("stderr", stderr)):
         text = value if isinstance(value, str) else ""
@@ -354,7 +377,11 @@ def _format_sandbox_output(stdout: object, stderr: object, *, max_lines: int = 3
         lines = text.splitlines()
         tail = lines[-max_lines:]
         parts.append(f"{label} (last {len(tail)} line(s)):")
-        parts.extend(tail)
+        for line in tail:
+            safe = _sanitize(line)
+            if len(safe) > max_line_chars:
+                safe = safe[:max_line_chars] + "..."
+            parts.append(safe)
     if not parts:
         return "(no output)"
     return "\n".join(parts)
@@ -366,12 +393,9 @@ def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
     Keys: status ('pass'|'fail'|'error'|'skipped'), message, exit_code (optional),
     output (optional). Never includes secrets.
     """
-    targets = _fixture_diff_targets(diff_text)
-    if not targets:
-        return {
-            "status": "skipped",
-            "message": f"Skipped sandbox: {diff_path.name} does not touch a fixtures/checkout-api file.",
-        }
+    skip_reason = _sandbox_skip_reason(diff_path, diff_text)
+    if skip_reason:
+        return {"status": "skipped", "message": skip_reason}
 
     api_key = os.environ.get("NOVITA_API_KEY", "").strip()
     if not api_key:
@@ -392,30 +416,28 @@ def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
         if not p.is_file():
             return {"status": "error", "message": f"Sandbox setup failed: missing fixture {p.name}."}
         try:
-            fixture_files.append((f"/tmp/aegis/{name}", p.read_text(encoding="utf-8")))
+            fixture_files.append((name, p.read_text(encoding="utf-8")))
         except Exception as exc:
-            return {"status": "error", "message": f"Sandbox setup failed: could not read {p.name}: {exc}"}
+            return {"status": "error", "message": f"Sandbox setup failed: could not read {p.name} ({type(exc).__name__})."}
 
     try:
         sbx = Sandbox.create(timeout=300, api_key=api_key)
     except Exception as exc:
         msg = str(exc)
         if "402" in msg or "insufficient balance" in msg.lower():
-            return {"status": "error", "message": f"Sandbox unavailable: insufficient Novita balance (402). {msg}"}
-        return {"status": "error", "message": f"Sandbox unavailable: could not create sandbox: {exc}"}
+            return {"status": "error", "message": "Sandbox unavailable: insufficient Novita balance (402)."}
+        return {"status": "error", "message": f"Sandbox unavailable: could not create sandbox ({type(exc).__name__})."}
 
     try:
         try:
-            sbx.commands.run("mkdir -p /tmp/aegis/checkout-api", timeout=60)
-            for _remote_path, content in fixture_files:
-                name = os.path.basename(_remote_path)
+            for name, content in fixture_files:
                 # The diff patches checkout-api/payment_client.py, so the fixture must live
                 # at /tmp/aegis/checkout-api/ for `git apply` run from /tmp/aegis. Pytest is
                 # run from /tmp/aegis and will discover tests under checkout-api/.
                 sbx.files.write(f"/tmp/aegis/checkout-api/{name}", content)
             sbx.files.write("/tmp/aegis/pr.diff", diff_text)
         except Exception as exc:
-            return {"status": "error", "message": f"Sandbox setup failed while uploading files: {exc}"}
+            return {"status": "error", "message": f"Sandbox setup failed while uploading files ({type(exc).__name__})."}
 
         setup_commands = [
             ("apply patch", "cd /tmp/aegis && git apply --check pr.diff && git apply pr.diff"),
@@ -433,7 +455,7 @@ def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
                     "output": out,
                 }
             except Exception as exc:
-                return {"status": "error", "message": f"Sandbox setup failed during '{label}': {exc}"}
+                return {"status": "error", "message": f"Sandbox setup failed during '{label}' ({type(exc).__name__})."}
 
         pytest_cmd = "cd /tmp/aegis && python3 -m pytest -q"
         try:
@@ -443,6 +465,11 @@ def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
         except CommandExitException as exc:
             exit_code = getattr(exc, "exit_code", None)
             out = _format_sandbox_output(getattr(exc, "stdout", ""), getattr(exc, "stderr", ""))
+        except Exception as exc:
+            return {
+                "status": "error",
+                "message": f"Sandbox pytest did not complete ({type(exc).__name__}). No evidence.",
+            }
 
         if exit_code == 0:
             return {"status": "pass", "message": "Sandbox pytest passed (exit 0).", "exit_code": 0, "output": out}
@@ -575,13 +602,11 @@ async def review(diff_path_str: str, *, sandbox: bool = False) -> None:
     verdict = _combine_review_verdicts(dataset_answers)
     print(f"VERDICT: {verdict}")
 
-    any_answer = False
     for dataset in REVIEW_DATASETS:
         answers = dataset_answers.get(dataset, [])
         print()
         print(f"## {dataset}")
         if answers:
-            any_answer = True
             print("\n\n".join(answers))
         else:
             print("No relevant memory found.")
