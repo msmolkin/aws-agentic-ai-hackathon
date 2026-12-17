@@ -1,6 +1,6 @@
 # Demo run on Novita
 
-Recorded on 2026-12-15 between 4:40 and 4:52 PM PST, after the 4:30 PM submission deadline, so it lives on this branch rather than on `main`.
+Recorded on 2026-12-15 between 4:40 and 4:52 PM PST, after the 4:30 PM submission deadline. It was originally committed on branch `post-deadline-novita` and later merged to `main` (submitted application code remains commit `3d29ccb`).
 
 Memory was loaded with `COGNEE_ENV_FILE=.env.novita uv run python aegis.py load` into the separate `.cognee_novita_*` store, using Novita's OpenAI-compatible API: LLM `qwen/qwen3.8-flash`, embeddings `baai/bge-m3` (1024 dims). The profile is `.env.novita.example` with the key filled in. Each command below ran as a separate process after the load finished. Stdout only. `ENV_FILE=.env.novita ./demo.sh` also ran cleanly afterwards.
 
