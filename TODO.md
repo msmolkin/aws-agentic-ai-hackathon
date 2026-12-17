@@ -81,13 +81,21 @@ Memory can tell the reviewer that a diff looks like INC-2041. Running the diff's
 
 Done when `COGNEE_ENV_FILE=.env.novita uv run python aegis.py review data/pr_1042_payment_retry.diff --sandbox` shows pytest exit code 1 from inside the sandbox, the typo PR's sandbox step is skipped, and a review without `--sandbox` makes no sandbox call and prints the same sections as before.
 
-What the build changed from this plan, after a review of the first version:
+What the build changed from this plan:
 
-- The sandbox runs only for a diff that changes `checkout-api/payment_client.py` and nothing else. A diff that also edits the test, or adds a `conftest.py`, could otherwise rewrite the check it's graded by, so it gets a skip line instead.
-- Sandbox output comes from the PR's code, so control characters are printed as escapes (`\x1b`) and long lines are cut at 300 characters. A PR can't clear the screen or move the cursor to make its own `VERDICT: OK` text look like the real verdict at the top.
-- Errors from the SDK are reported by type name only, and a timeout or dropped connection during pytest counts as "no evidence" instead of crashing the review.
-- `review` now rejects unknown options and extra arguments instead of ignoring them.
-- There's no live test in the suite. Every unit test runs against a fake SDK, and the live run is written up in `docs/novita_sandbox_run.md`.
+- In the first version (`e9c8e8c`): `review` rejects unknown options and extra arguments instead of ignoring them.
+- After a review of the first version (`81dbeea`, `db4ea7a`):
+  - Added a text-based filter on `diff --git a/... b/...`, `---`, and `+++` headers to skip ordinary diffs that don't name `checkout-api/payment_client.py` alone (note: its skip message says `"does not touch a fixtures/checkout-api file"` even for a diff touching only `checkout-api/test_payment_client.py`).
+  - Control characters in sandbox output are escaped (`\x1b`, C0/C1/DEL) and long lines are cut at 300 characters (last 30 lines). A PR can't clear the screen or move the cursor to overwrite the real verdict at the top.
+  - Errors from the SDK are reported by type name only, and a timeout or dropped connection during pytest counts as "no evidence" instead of crashing the review.
+  - There's no live test in the suite. The 50 unit tests in `tests/test_aegis.py` run offline (against a fake SDK, including 1 local `git apply` + `pytest` test on the sample diff), and root `pytest` also collects the 1 fixture retry test in `fixtures/checkout-api/test_payment_client.py` (51 collected total). The live run is written up in `docs/novita_sandbox_run.md`.
+
+Known limitations (post-event audit, 2026-12-16; left unfixed as a hackathon demo):
+
+- **Text-only diff gate is bypassable:** `_sandbox_diff_paths()` only reads `diff --git a/... b/...`, `---`, and `+++` lines. A crafted diff using git `copy`/`rename` extended headers or non-`a/`/`b/` headers passes the check and `git apply`, allowing it to alter `test_payment_client.py` or create `conftest.py` and print `"Sandbox pytest passed (exit 0)."`.
+- **Exit 0 is forgeable in-process:** the PR's `payment_client.py` executes inside the pytest process, so even a single-file diff can force exit 0 (e.g. `os._exit(0)` or test-aware branching). Treat exit 0 as non-evidence rather than proof that a PR is safe; only exit 1 is useful negative evidence.
+- **Unprefixed output tail and buffering:** sanitized sandbox output prints at column 0 after the memory sections, so PR stdout can append a literal `## sandbox` block or `VERDICT: OK` line at the end of the review (commit `81dbeea`'s message overstated this as "cannot ... spoof verdict lines", and also called the previously executed `mkdir -p` command "unused"). Unicode bidi/invisible format characters are not escaped, and `novita-sandbox` buffers full stdout/stderr in memory before `_format_sandbox_output` takes the 30-line tail.
+- **Test coverage gaps:** the current suite passes offline (51 collected) but does not assert that `main()` defaults `--sandbox` to off, that sandbox outcomes cannot alter the `VERDICT:` line, or that `## sandbox` prints after the memory sections.
 
 Cost is small: 2 vCPU and 4 GiB comes to about $0.117 an hour, so a two-minute run costs under half a cent. Sandboxes have internet access by default, which the pip install needs.
 

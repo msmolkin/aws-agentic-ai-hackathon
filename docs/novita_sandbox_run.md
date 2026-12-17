@@ -10,7 +10,7 @@ Recorded on 2026-12-15 between 8:25 and 8:29 PM PST, after the submission deadli
 | `review data/pr_1043_readme_typo.diff --sandbox` | OK, sandbox skipped | OK; one skip line, no sandbox created |
 | `review data/pr_1042_payment_retry.diff` | BLOCK, no sandbox section | BLOCK; same sections as before (`incidents`, `tickets`, `review_rules`) |
 
-The sandbox result is evidence only. It's printed after the memory sections and doesn't change the verdict, which still comes from `review_rules`.
+The sandbox result is evidence only. It's printed after the memory sections and doesn't change the verdict, which still comes from `review_rules`. This sandbox path is a demo-only check against the bundled sample fixture, not a security boundary against adversarial PRs: its text-based diff-header filter can be bypassed with git `copy`/`rename` or non-`a/`/`b/` headers, PR code runs inside the pytest process (so exit 0 can be forged and is not proof of safety), and sanitized stdout/stderr lines print unprefixed at column 0.
 
 ## Risky PR with `--sandbox`
 
