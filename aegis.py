@@ -3,6 +3,7 @@ import os
 import pathlib
 import re
 import sys
+import unicodedata
 import uuid
 
 from dotenv import load_dotenv
@@ -315,73 +316,232 @@ async def load() -> None:
 
 
 _SANDBOX_TARGET_FILE = "checkout-api/payment_client.py"
+_MAX_SANDBOX_RAW_CHARS = 65536
+_UNSAFE_DIFF_SEPS_RE = re.compile(r"[\x00\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+_HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_FORBIDDEN_DIFF_PREFIXES = (
+    "copy from ",
+    "copy to ",
+    "rename from ",
+    "rename to ",
+    "similarity index ",
+    "dissimilarity index ",
+    "new file mode ",
+    "deleted file mode ",
+    "old mode ",
+    "new mode ",
+    "GIT binary patch",
+    "Binary files ",
+)
+_SANDBOX_APPLY_CMD = (
+    "cd /tmp/aegis && GIT_CEILING_DIRECTORIES=/tmp python3 -c '"
+    "import hashlib, pathlib, subprocess; "
+    "root = pathlib.Path(\"/tmp/aegis\"); "
+    "target = root / \"checkout-api/payment_client.py\"; "
+    "before = hashlib.sha256(target.read_bytes()).hexdigest(); "
+    "ns = subprocess.run([\"git\", \"apply\", \"--numstat\", \"--summary\", \"-z\", \"pr.diff\"], capture_output=True, text=True); "
+    "assert ns.returncode == 0, ns.stderr; "
+    "parts = [p for p in ns.stdout.split(\"\\0\") if p]; "
+    "assert len(parts) == 1 and parts[0].endswith(\"\\tcheckout-api/payment_client.py\"), f\"unexpected patch entries: {parts!r}\"; "
+    "chk = subprocess.run([\"git\", \"apply\", \"--check\", \"pr.diff\"], capture_output=True, text=True); "
+    "assert chk.returncode == 0, chk.stderr; "
+    "ap = subprocess.run([\"git\", \"apply\", \"pr.diff\"], capture_output=True, text=True); "
+    "assert ap.returncode == 0, ap.stderr; "
+    "after = hashlib.sha256(target.read_bytes()).hexdigest(); "
+    "assert after != before, \"patch made no change to payment_client.py\"; "
+    "files = sorted(str(p.relative_to(root)) for p in root.rglob(\"*\") if p.is_file() or p.is_symlink()); "
+    "assert files == [\"checkout-api/payment_client.py\", \"pr.diff\"], f\"unexpected files: {files!r}\"; "
+    "assert not any(p.is_symlink() for p in root.rglob(\"*\")), \"symlink not allowed\""
+    "'"
+)
+_SANDBOX_PIP_CMD = "python3 -m pip install -q pytest requests"
+_SANDBOX_PYTEST_CMD = (
+    "cd /tmp/aegis && python3 -I -m pytest -q -p no:cacheprovider --noconftest "
+    "checkout-api/test_payment_client.py > /tmp/aegis_pytest.out 2> /tmp/aegis_pytest.err; "
+    "ec=$?; "
+    "tail -n 30 /tmp/aegis_pytest.out | cut -c1-300; "
+    "tail -n 30 /tmp/aegis_pytest.err | cut -c1-300 >&2; "
+    "exit $ec"
+)
+_STATUS_402_RE = re.compile(r"(?:^|[\s:(])402(?:$|[\s:)])")
+
+
+def _parse_sandbox_diff(diff_text: str) -> tuple[list[str], bool]:
+    """Structurally parse unified git diff headers outside hunk bodies.
+
+    Returns (paths, strict_single_target_ok). strict_single_target_ok is True only
+    when the diff contains a single standard `diff --git a/T b/T` section with
+    matching `--- a/T` / `+++ b/T` headers, no extended copy/rename/mode/binary
+    headers, no Python-only line separators, and well-formed unified hunks.
+    """
+    if _UNSAFE_DIFF_SEPS_RE.search(diff_text):
+        return ([], False)
+
+    paths: list[str] = []
+    seen: set[str] = set()
+
+    def add_path(name: str) -> None:
+        if name and name not in seen:
+            seen.add(name)
+            paths.append(name)
+
+    git_headers = 0
+    minus_headers = 0
+    plus_headers = 0
+    hunk_count = 0
+    strict_ok = True
+    old_rem = 0
+    new_rem = 0
+    expected_git_header = f"diff --git a/{_SANDBOX_TARGET_FILE} b/{_SANDBOX_TARGET_FILE}"
+
+    for raw_line in diff_text.split("\n"):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+        if old_rem > 0 or new_rem > 0:
+            if line.startswith("\\"):
+                continue
+            if line.startswith(" "):
+                old_rem -= 1
+                new_rem -= 1
+            elif line == "":
+                old_rem -= 1
+                new_rem -= 1
+            elif line.startswith("-"):
+                old_rem -= 1
+            elif line.startswith("+"):
+                new_rem -= 1
+            else:
+                strict_ok = False
+                old_rem = 0
+                new_rem = 0
+            if old_rem < 0 or new_rem < 0:
+                strict_ok = False
+                old_rem = 0
+                new_rem = 0
+            continue
+
+        if line.startswith(_FORBIDDEN_DIFF_PREFIXES):
+            strict_ok = False
+            if line.startswith(("copy from ", "copy to ", "rename from ", "rename to ")):
+                target = line.split(" ", 2)[2].strip()
+                add_path(target)
+            continue
+
+        if line.startswith("diff --git "):
+            git_headers += 1
+            if line != expected_git_header:
+                strict_ok = False
+            parts = line.split()
+            for token in parts[2:]:
+                cleaned = token.strip('"')
+                if "/" in cleaned and len(cleaned) >= 2 and cleaned[1] == "/":
+                    cleaned = cleaned[2:]
+                add_path(cleaned)
+            continue
+
+        if line.startswith("--- "):
+            minus_headers += 1
+            token = line[4:].split("\t", 1)[0].strip()
+            if token == "/dev/null":
+                strict_ok = False
+                continue
+            if not token.startswith("a/"):
+                strict_ok = False
+                add_path(token)
+                continue
+            add_path(token[2:])
+            continue
+
+        if line.startswith("+++ "):
+            plus_headers += 1
+            token = line[4:].split("\t", 1)[0].strip()
+            if token == "/dev/null":
+                strict_ok = False
+                continue
+            if not token.startswith("b/"):
+                strict_ok = False
+                add_path(token)
+                continue
+            add_path(token[2:])
+            continue
+
+        if line.startswith("@@ "):
+            m = _HUNK_HEADER_RE.match(line)
+            if not m:
+                strict_ok = False
+                continue
+            hunk_count += 1
+            old_rem = int(m.group(2)) if m.group(2) is not None else 1
+            new_rem = int(m.group(4)) if m.group(4) is not None else 1
+            continue
+
+    if (
+        git_headers != 1
+        or minus_headers != 1
+        or plus_headers != 1
+        or hunk_count < 1
+        or old_rem != 0
+        or new_rem != 0
+        or paths != [_SANDBOX_TARGET_FILE]
+    ):
+        strict_ok = False
+
+    return (paths, strict_ok)
 
 
 def _sandbox_diff_paths(diff_text: str) -> list[str]:
-    """Collect every path named on diff --git/---/+++ lines (full relative paths)."""
-    paths: list[str] = []
-    seen: set[str] = set()
-    for line in diff_text.splitlines():
-        if line.startswith("diff --git "):
-            parts = line.split()
-            # diff --git a/<path> b/<path>
-            tokens = [p for p in parts[2:] if p.startswith(("a/", "b/"))]
-            for token in tokens:
-                name = token[2:]
-                if name not in seen:
-                    seen.add(name)
-                    paths.append(name)
-            continue
-        if not line.startswith(("+++ ", "--- ")):
-            continue
-        token = line[4:].strip()
-        # strip trailing tab metadata (e.g. timestamps)
-        token = token.split("\t", 1)[0]
-        if token == "/dev/null":
-            continue
-        if token.startswith(("a/", "b/")):
-            token = token[2:]
-        if token not in seen:
-            seen.add(token)
-            paths.append(token)
+    """Collect every file path named in diff headers outside hunk bodies."""
+    paths, _ = _parse_sandbox_diff(diff_text)
     return paths
 
 
 def _sandbox_skip_reason(diff_path: pathlib.Path, diff_text: str) -> str | None:
     """Return a skip reason, or None when the diff is eligible for sandbox run."""
-    paths = _sandbox_diff_paths(diff_text)
+    paths, strict_ok = _parse_sandbox_diff(diff_text)
     if _SANDBOX_TARGET_FILE not in paths:
-        return f"Skipped sandbox: {diff_path.name} does not touch a fixtures/checkout-api file."
-    if any(p != _SANDBOX_TARGET_FILE for p in paths):
+        return f"Skipped sandbox: {diff_path.name} does not change {_SANDBOX_TARGET_FILE}."
+    if not strict_ok or any(p != _SANDBOX_TARGET_FILE for p in paths):
         return f"Skipped sandbox: only tests diffs that change {_SANDBOX_TARGET_FILE} alone."
     return None
 
 
 def _format_sandbox_output(stdout: object, stderr: object, *, max_lines: int = 30, max_line_chars: int = 300) -> str:
+    if max_lines <= 0 or max_line_chars <= 0:
+        return "(no output)"
+
     def _sanitize(text: str) -> str:
         out: list[str] = []
         for ch in text:
-            code = ord(ch)
-            if ch == "\t" or (code >= 0x20 and code != 0x7F and not (0x80 <= code <= 0x9F)):
+            if ch == "\t":
+                out.append(ch)
+            elif ch.isprintable() and unicodedata.category(ch) not in {"Cf", "Cc", "Cs", "Co", "Cn", "Zl", "Zp"}:
                 out.append(ch)
             else:
-                out.append(f"\\x{code:02x}")
+                code = ord(ch)
+                if code <= 0xFF:
+                    out.append(f"\\x{code:02x}")
+                elif code <= 0xFFFF:
+                    out.append(f"\\u{code:04x}")
+                else:
+                    out.append(f"\\U{code:08x}")
         return "".join(out)
 
     parts: list[str] = []
     for label, value in (("stdout", stdout), ("stderr", stderr)):
         text = value if isinstance(value, str) else ""
-        text = text.rstrip()
-        if not text:
+        if len(text) > _MAX_SANDBOX_RAW_CHARS:
+            text = text[-_MAX_SANDBOX_RAW_CHARS:]
+        text = text.replace("\r\n", "\n").rstrip("\n")
+        if not text.strip():
             continue
-        lines = text.splitlines()
+        lines = text.split("\n")
         tail = lines[-max_lines:]
         parts.append(f"{label} (last {len(tail)} line(s)):")
         for line in tail:
-            safe = _sanitize(line)
-            if len(safe) > max_line_chars:
+            raw_over = len(line) > max_line_chars
+            safe = _sanitize(line[: max_line_chars + 1])
+            if raw_over or len(safe) > max_line_chars:
                 safe = safe[:max_line_chars] + "..."
-            parts.append(safe)
+            parts.append(f"  | {safe}")
     if not parts:
         return "(no output)"
     return "\n".join(parts)
@@ -407,16 +567,16 @@ def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
     try:
         from novita_sandbox import CommandExitException, Sandbox
     except Exception as exc:
-        return {"status": "error", "message": f"Sandbox unavailable (novita_sandbox import failed): {exc}"}
+        return {"status": "error", "message": f"Sandbox unavailable (novita_sandbox import failed): {type(exc).__name__}"}
 
     fixture_dir = REPO_ROOT / "fixtures" / "checkout-api"
-    fixture_files = []
+    fixture_contents: dict[str, str] = {}
     for name in ("payment_client.py", "test_payment_client.py"):
         p = fixture_dir / name
         if not p.is_file():
             return {"status": "error", "message": f"Sandbox setup failed: missing fixture {p.name}."}
         try:
-            fixture_files.append((name, p.read_text(encoding="utf-8")))
+            fixture_contents[name] = p.read_bytes().decode("utf-8")
         except Exception as exc:
             return {"status": "error", "message": f"Sandbox setup failed: could not read {p.name} ({type(exc).__name__})."}
 
@@ -424,42 +584,53 @@ def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
         sbx = Sandbox.create(timeout=300, api_key=api_key)
     except Exception as exc:
         msg = str(exc)
-        if "402" in msg or "insufficient balance" in msg.lower():
+        if _STATUS_402_RE.search(msg) or "insufficient balance" in msg.lower():
             return {"status": "error", "message": "Sandbox unavailable: insufficient Novita balance (402)."}
         return {"status": "error", "message": f"Sandbox unavailable: could not create sandbox ({type(exc).__name__})."}
 
     try:
+        # Upload ONLY payment_client.py and pr.diff before git apply so pr.diff
+        # cannot modify test_payment_client.py; verify git-reported touched paths
+        # and file inventory before uploading the trusted test file.
         try:
-            for name, content in fixture_files:
-                # The diff patches checkout-api/payment_client.py, so the fixture must live
-                # at /tmp/aegis/checkout-api/ for `git apply` run from /tmp/aegis. Pytest is
-                # run from /tmp/aegis and will discover tests under checkout-api/.
-                sbx.files.write(f"/tmp/aegis/checkout-api/{name}", content)
+            sbx.files.write("/tmp/aegis/checkout-api/payment_client.py", fixture_contents["payment_client.py"])
             sbx.files.write("/tmp/aegis/pr.diff", diff_text)
         except Exception as exc:
             return {"status": "error", "message": f"Sandbox setup failed while uploading files ({type(exc).__name__})."}
 
-        setup_commands = [
-            ("apply patch", "cd /tmp/aegis && git apply --check pr.diff && git apply pr.diff"),
-            ("install test deps", "python3 -m pip install -q pytest requests"),
-        ]
-        for label, cmd in setup_commands:
-            try:
-                sbx.commands.run(cmd, timeout=180)
-            except CommandExitException as exc:
-                out = _format_sandbox_output(getattr(exc, "stdout", ""), getattr(exc, "stderr", ""))
-                return {
-                    "status": "error",
-                    "message": f"Sandbox setup failed during '{label}' (exit {getattr(exc, 'exit_code', '?')}). No evidence.",
-                    "exit_code": getattr(exc, "exit_code", None),
-                    "output": out,
-                }
-            except Exception as exc:
-                return {"status": "error", "message": f"Sandbox setup failed during '{label}' ({type(exc).__name__})."}
-
-        pytest_cmd = "cd /tmp/aegis && python3 -m pytest -q"
         try:
-            result = sbx.commands.run(pytest_cmd, timeout=180)
+            sbx.commands.run(_SANDBOX_APPLY_CMD, timeout=180)
+        except CommandExitException as exc:
+            out = _format_sandbox_output(getattr(exc, "stdout", ""), getattr(exc, "stderr", ""))
+            return {
+                "status": "error",
+                "message": f"Sandbox setup failed during 'apply patch' (exit {getattr(exc, 'exit_code', '?')}). No evidence.",
+                "exit_code": getattr(exc, "exit_code", None),
+                "output": out,
+            }
+        except Exception as exc:
+            return {"status": "error", "message": f"Sandbox setup failed during 'apply patch' ({type(exc).__name__})."}
+
+        try:
+            sbx.files.write("/tmp/aegis/checkout-api/test_payment_client.py", fixture_contents["test_payment_client.py"])
+        except Exception as exc:
+            return {"status": "error", "message": f"Sandbox setup failed while uploading test file ({type(exc).__name__})."}
+
+        try:
+            sbx.commands.run(_SANDBOX_PIP_CMD, timeout=180)
+        except CommandExitException as exc:
+            out = _format_sandbox_output(getattr(exc, "stdout", ""), getattr(exc, "stderr", ""))
+            return {
+                "status": "error",
+                "message": f"Sandbox setup failed during 'install test deps' (exit {getattr(exc, 'exit_code', '?')}). No evidence.",
+                "exit_code": getattr(exc, "exit_code", None),
+                "output": out,
+            }
+        except Exception as exc:
+            return {"status": "error", "message": f"Sandbox setup failed during 'install test deps' ({type(exc).__name__})."}
+
+        try:
+            result = sbx.commands.run(_SANDBOX_PYTEST_CMD, timeout=180)
             exit_code = getattr(result, "exit_code", 0)
             out = _format_sandbox_output(getattr(result, "stdout", ""), getattr(result, "stderr", ""))
         except CommandExitException as exc:
@@ -472,7 +643,12 @@ def _run_sandbox_check(diff_path: pathlib.Path, diff_text: str) -> dict:
             }
 
         if exit_code == 0:
-            return {"status": "pass", "message": "Sandbox pytest passed (exit 0).", "exit_code": 0, "output": out}
+            return {
+                "status": "pass",
+                "message": "Sandbox pytest exited 0 (did not reproduce failure; not proof of safety against adversarial PRs).",
+                "exit_code": 0,
+                "output": out,
+            }
         if exit_code == 1:
             return {
                 "status": "fail",
@@ -516,7 +692,7 @@ async def review(diff_path_str: str, *, sandbox: bool = False) -> None:
     if not diff_path.is_file():
         _err(f"diff file not found in data/: {diff_path.name}")
     try:
-        diff_text = diff_path.read_text(encoding="utf-8")
+        diff_text = diff_path.read_bytes().decode("utf-8")
     except Exception as exc:
         _err(f"could not read diff file: {exc}")
     if not diff_text.strip():
